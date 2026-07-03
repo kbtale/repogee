@@ -38,6 +38,43 @@ export default function App() {
     setIsTransitioning(false)
   }
 
+  const [showUserSettings, setShowUserSettings] = createSignal(false)
+  const [preferredClass, setPreferredClass] = createSignal(localStorage.getItem('repogee_preferred_class') || 'auto')
+  const [titlePrefix, setTitlePrefix] = createSignal(localStorage.getItem('repogee_title_prefix') || 'level-based')
+  const [notifyLevelUp, setNotifyLevelUp] = createSignal(localStorage.getItem('repogee_notify_level') !== 'false')
+  const [notifyStreak, setNotifyStreak] = createSignal(localStorage.getItem('repogee_notify_streak') !== 'false')
+  const [notifyCommits, setNotifyCommits] = createSignal(localStorage.getItem('repogee_notify_commits') !== 'false')
+
+  const [tempClass, setTempClass] = createSignal('')
+  const [tempPrefix, setTempPrefix] = createSignal('')
+  const [tempLvlUp, setTempLvlUp] = createSignal(true)
+  const [tempStreak, setTempStreak] = createSignal(true)
+  const [tempCommits, setTempCommits] = createSignal(true)
+
+  const openUserSettings = () => {
+    setTempClass(preferredClass())
+    setTempPrefix(titlePrefix())
+    setTempLvlUp(notifyLevelUp())
+    setTempStreak(notifyStreak())
+    setTempCommits(notifyCommits())
+    setShowUserSettings(true)
+  }
+
+  const saveUserSettings = (preferredCls: string, prefPrefix: string, lvlUp: boolean, strk: boolean, cmts: boolean) => {
+    setPreferredClass(preferredCls)
+    setTitlePrefix(prefPrefix)
+    setNotifyLevelUp(lvlUp)
+    setNotifyStreak(strk)
+    setNotifyCommits(cmts)
+    localStorage.setItem('repogee_preferred_class', preferredCls)
+    localStorage.setItem('repogee_title_prefix', prefPrefix)
+    localStorage.setItem('repogee_notify_level', String(lvlUp))
+    localStorage.setItem('repogee_notify_streak', String(strk))
+    localStorage.setItem('repogee_notify_commits', String(cmts))
+    showToast('User settings saved successfully!')
+    setShowUserSettings(false)
+  }
+
   const [loading, setLoading] = createSignal(false)
   const [user, setUser] = createSignal<{ login: string; avatar_url: string; name: string | null } | null>(null)
   const [repos, setRepos] = createSignal<Repo[]>([])
@@ -255,6 +292,7 @@ export default function App() {
                   navigateTo('leaderboard')
                 }}
                 onLogout={handleLogout}
+                onOpenUserSettings={openUserSettings}
               />
             </Show>
           </Match>
@@ -267,6 +305,7 @@ export default function App() {
                 onToggleTheme={toggleTheme}
                 onBack={() => navigateTo('setup')}
                 onLogout={handleLogout}
+                onOpenUserSettings={openUserSettings}
               />
             </Show>
           </Match>
@@ -346,6 +385,126 @@ export default function App() {
             </div>
           </div>
         )}
+      </Show>
+
+      <Show when={showUserSettings()}>
+        <div class="fixed inset-0 z-[100] flex items-center justify-center bg-black/75 backdrop-blur-sm">
+          <div class="bg-theme-card border border-theme-border rounded-3xl p-6 sm:p-8 max-w-md w-full mx-4 shadow-2xl flex flex-col gap-6 text-left">
+            <div>
+              <h3 class="font-montserrat text-lg font-extrabold text-theme-primary mb-1 uppercase tracking-wider">
+                User Profile Settings
+              </h3>
+              <p class="text-[10px] text-theme-secondary font-molengo uppercase tracking-wider mb-2">
+                Configure RPG options & credentials
+              </p>
+            </div>
+            
+            <div class="flex flex-col gap-4">
+              <div class="flex flex-col gap-1.5">
+                <label class="text-[10px] font-bold text-theme-secondary uppercase tracking-wider">Preferred Class / Focus</label>
+                <select
+                  value={tempClass()}
+                  onChange={(e) => setTempClass(e.currentTarget.value)}
+                  class="bg-theme-bg border border-theme-border rounded-2xl px-4 py-2.5 text-xs text-theme-primary focus:outline-none focus:border-theme-accent transition-colors duration-150 cursor-pointer"
+                >
+                  <option value="auto">Auto-detect from activity</option>
+                  <option value="backend">Backend Developer</option>
+                  <option value="frontend">Frontend Developer</option>
+                  <option value="devops">DevOps Engineer</option>
+                  <option value="data">Data Scientist</option>
+                </select>
+              </div>
+
+              <div class="flex flex-col gap-1.5">
+                <label class="text-[10px] font-bold text-theme-secondary uppercase tracking-wider">Leaderboard Title Prefix</label>
+                <select
+                  value={tempPrefix()}
+                  onChange={(e) => setTempPrefix(e.currentTarget.value)}
+                  class="bg-theme-bg border border-theme-border rounded-2xl px-4 py-2.5 text-xs text-theme-primary focus:outline-none focus:border-theme-accent transition-colors duration-150 cursor-pointer"
+                >
+                  <option value="level-based">Level-based prefix (e.g. Pro, Junior)</option>
+                  <option value="none">No title prefix (username only)</option>
+                  <option value="junior">Junior</option>
+                  <option value="pro">Pro</option>
+                  <option value="elite">Elite</option>
+                  <option value="grandmaster">Grandmaster</option>
+                </select>
+              </div>
+
+              <div class="flex flex-col gap-1.5">
+                <label class="text-[10px] font-bold text-theme-secondary uppercase tracking-wider">Dashboard Integration Token</label>
+                <div class="flex gap-2">
+                  <input
+                    type="text"
+                    readOnly
+                    value={localStorage.getItem('token') || ''}
+                    class="flex-1 bg-theme-bg border border-theme-border rounded-2xl px-4 py-2.5 text-[10px] text-theme-primary font-mono select-all focus:outline-none"
+                  />
+                  <button
+                    onClick={() => {
+                      const tok = localStorage.getItem('token')
+                      if (tok) {
+                        navigator.clipboard.writeText(tok)
+                        showToast('API token copied to clipboard!')
+                      }
+                    }}
+                    class="px-4 py-2.5 border border-theme-border rounded-2xl text-[10px] font-montserrat font-bold text-theme-secondary hover:bg-theme-border-sub hover:text-theme-primary transition-colors cursor-pointer shrink-0"
+                  >
+                    Copy
+                  </button>
+                </div>
+              </div>
+
+              <div class="flex flex-col gap-2">
+                <label class="text-[10px] font-bold text-theme-secondary uppercase tracking-wider">Notification Preferences</label>
+                <div class="flex flex-col gap-2">
+                  <label class="flex items-center gap-2.5 text-xs text-theme-primary cursor-pointer select-none">
+                    <input
+                      type="checkbox"
+                      checked={tempLvlUp()}
+                      onChange={(e) => setTempLvlUp(e.currentTarget.checked)}
+                      class="accent-theme-accent"
+                    />
+                    <span>Enable Level Up alerts</span>
+                  </label>
+                  <label class="flex items-center gap-2.5 text-xs text-theme-primary cursor-pointer select-none">
+                    <input
+                      type="checkbox"
+                      checked={tempStreak()}
+                      onChange={(e) => setTempStreak(e.currentTarget.checked)}
+                      class="accent-theme-accent"
+                    />
+                    <span>Enable streak multiplier alerts</span>
+                  </label>
+                  <label class="flex items-center gap-2.5 text-xs text-theme-primary cursor-pointer select-none">
+                    <input
+                      type="checkbox"
+                      checked={tempCommits()}
+                      onChange={(e) => setTempCommits(e.currentTarget.checked)}
+                      class="accent-theme-accent"
+                    />
+                    <span>Enable activity commit alerts</span>
+                  </label>
+                </div>
+              </div>
+            </div>
+
+            <div class="flex gap-3 justify-end items-center mt-2" style="gap: 0.75rem;">
+              <button
+                onClick={() => setShowUserSettings(false)}
+                class="px-5 py-3 border border-theme-border rounded-full font-montserrat font-bold text-[10px] tracking-widest uppercase text-theme-secondary hover:bg-theme-border-sub hover:text-theme-primary transition-all cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                onClick={() => saveUserSettings(tempClass(), tempPrefix(), tempLvlUp(), tempStreak(), tempCommits())}
+                class="px-5 py-3 bg-theme-accent hover:bg-theme-primary hover:text-theme-bg text-[#070A13] rounded-full font-montserrat font-bold text-[10px] tracking-widest uppercase transition-all cursor-pointer"
+              >
+                Save Settings
+              </button>
+            </div>
+          </div>
+        </div>
       </Show>
 
       <Show when={toastMessage()}>

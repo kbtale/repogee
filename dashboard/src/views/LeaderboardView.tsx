@@ -1,4 +1,4 @@
-import { createSignal, onMount, For, Show, Switch, Match } from 'solid-js'
+import { createSignal, onMount, onCleanup, For, Show, Switch, Match } from 'solid-js'
 
 interface Contributor {
   username: string
@@ -29,6 +29,7 @@ interface LeaderboardViewProps {
   onToggleTheme: () => void
   onBack: () => void
   onLogout: () => void
+  onOpenUserSettings: () => void
 }
 
 export default function LeaderboardView(props: LeaderboardViewProps) {
@@ -37,14 +38,94 @@ export default function LeaderboardView(props: LeaderboardViewProps) {
   const [events, setEvents] = createSignal<ActivityEvent[]>([])
   const [loading, setLoading] = createSignal(true)
   const [showNotifications, setShowNotifications] = createSignal(false)
+  const [showProfileMenu, setShowProfileMenu] = createSignal(false)
   const [sortOrder, setSortOrder] = createSignal<'asc' | 'desc'>('desc')
   const [currentPage, setCurrentPage] = createSignal(1)
   const itemsPerPage = 5
   const [searchQuery, setSearchQuery] = createSignal('')
 
+  const getDisplaySubclass = () => {
+    const override = localStorage.getItem('repogee_preferred_class')
+    if (override && override !== 'auto') {
+      return override.charAt(0).toUpperCase() + override.slice(1) + " Developer"
+    }
+    return getActiveUser().subclass
+  }
+
+  const getDisplayTitle = () => {
+    const override = localStorage.getItem('repogee_title_prefix')
+    const username = props.user.name || props.user.login
+    if (override && override !== 'none') {
+      if (override === 'level-based') {
+        const lvl = getActiveUser().level
+        let prefix = "Novice"
+        if (lvl >= 20) prefix = "Grandmaster"
+        else if (lvl >= 15) prefix = "Elite"
+        else if (lvl >= 10) prefix = "Pro"
+        else if (lvl >= 5) prefix = "Junior"
+        return `${prefix} ${username}`
+      }
+      return `${override.charAt(0).toUpperCase() + override.slice(1)} ${username}`
+    }
+    return username
+  }
+
+  const getNotifications = () => {
+    const list: { id: string; title: string; description: string; type: 'milestone' | 'activity' | 'streak' }[] = []
+    
+    const rLvl = repoLevel()
+    list.push({
+      id: 'repo-level',
+      title: `${getRepoRank(rLvl)} Reached`,
+      description: `The repository is currently Level ${rLvl} with ${totalRepoXp()} XP!`,
+      type: 'milestone'
+    })
+
+    const pace = getWeeklyPace()
+    if (pace !== 'Inactive') {
+      list.push({
+        id: 'repo-pace',
+        title: `${pace} Alert`,
+        description: `Activity cadence is ${pace.toLowerCase()} based on recent commits.`,
+        type: 'streak'
+      })
+    }
+
+    const usr = getActiveUser()
+    if (usr.level > 1) {
+      list.push({
+        id: 'user-level',
+        title: `Developer Level ${usr.level}`,
+        description: `You are a Level ${usr.level} ${getDisplaySubclass()}!`,
+        type: 'milestone'
+      })
+    }
+
+    const recentEvents = events().slice(0, 2)
+    recentEvents.forEach((ev, index) => {
+      list.push({
+        id: `commit-${ev.id || index}`,
+        title: `Push from @${ev.contributor}`,
+        description: ev.title,
+        type: 'activity'
+      })
+    })
+
+    return list
+  }
+
   const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:8080'
 
   onMount(async () => {
+    const handleDocumentClick = () => {
+      setShowNotifications(false)
+      setShowProfileMenu(false)
+    }
+    window.addEventListener('click', handleDocumentClick)
+    onCleanup(() => {
+      window.removeEventListener('click', handleDocumentClick)
+    })
+
     const token = localStorage.getItem('token')
     
     try {
@@ -366,28 +447,87 @@ export default function LeaderboardView(props: LeaderboardViewProps) {
                   <span class="absolute top-1.5 right-1.5 w-1.5 h-1.5 rounded-full bg-theme-accent"></span>
                 </button>
                 <Show when={showNotifications()}>
-                  <div class="absolute right-0 mt-2 w-64 bg-theme-card border border-theme-border rounded-2xl p-4 shadow-xl z-50 text-xs">
-                    <div class="font-montserrat font-bold uppercase tracking-wider mb-2 text-theme-primary">Notifications</div>
-                    <div class="flex flex-col gap-2">
-                      <div class="p-2 bg-theme-bg rounded-lg border border-theme-border/30">
-                        <p class="text-theme-primary font-semibold">Welcome to Repogee!</p>
-                        <p class="text-theme-secondary mt-0.5 text-[10px]">Your repository leaderboard has been connected.</p>
-                      </div>
+                  <div class="absolute right-0 mt-2 w-72 bg-theme-card border border-theme-border rounded-2xl p-4 shadow-xl z-50 text-xs">
+                    <div class="font-montserrat font-bold uppercase tracking-wider mb-3 text-theme-primary">Notifications</div>
+                    <div class="flex flex-col gap-2 max-h-64 overflow-y-auto pr-1">
+                      <For
+                        each={getNotifications()}
+                        fallback={
+                          <p class="text-theme-secondary text-[10px] italic py-2 text-center">No new notifications</p>
+                        }
+                      >
+                        {(notif) => (
+                          <div class="p-2.5 bg-theme-bg rounded-lg border border-theme-border/30 flex flex-col gap-0.5 text-left">
+                            <div class="flex justify-between items-center">
+                              <p class="text-theme-primary font-bold text-[11px] truncate flex-1 pr-1">{notif.title}</p>
+                              <span class={`text-[8px] font-bold uppercase px-1.5 py-0.5 rounded-full shrink-0 ${
+                                notif.type === 'milestone'
+                                  ? 'bg-[#00ffcc]/10 text-[#00ffcc] border border-[#00ffcc]/20'
+                                  : notif.type === 'streak'
+                                  ? 'bg-theme-accent/10 text-theme-accent border border-theme-accent/20'
+                                  : 'bg-theme-secondary/10 text-theme-secondary border border-theme-secondary/20'
+                              }`}>
+                                {notif.type}
+                              </span>
+                            </div>
+                            <p class="text-theme-secondary text-[10px] leading-relaxed mt-0.5 break-words">{notif.description}</p>
+                          </div>
+                        )}
+                      </For>
                     </div>
                   </div>
                 </Show>
               </div>
 
-              <div class="flex items-center gap-2 sm:gap-3 text-left pl-2 border-l border-theme-border/20">
-                <div class="hidden sm:block">
-                  <div class="font-montserrat text-xs font-bold text-theme-primary leading-none">{props.user.name || props.user.login}</div>
-                  <div class="text-[8px] text-theme-secondary font-molengo uppercase tracking-widest mt-1">Level {getActiveUser().level} {getActiveUser().subclass}</div>
-                </div>
-                <img
-                  src={props.user.avatar_url}
-                  alt={props.user.login}
-                  class="w-8 h-8 rounded-full border border-theme-border/40 shrink-0"
-                />
+              <div class="relative flex items-center pl-2 border-l border-theme-border/20">
+                <button
+                  onClick={(e) => {
+                    e.stopPropagation()
+                    setShowProfileMenu(!showProfileMenu())
+                  }}
+                  class="flex items-center gap-2 sm:gap-3 text-left hover:bg-theme-border-sub/60 py-1.5 px-3 rounded-full border border-transparent hover:border-theme-border/40 transition-all cursor-pointer"
+                >
+                  <div class="hidden sm:block">
+                    <div class="font-montserrat text-xs font-bold text-theme-primary leading-none">{getDisplayTitle()}</div>
+                    <div class="text-[8px] text-theme-secondary font-molengo uppercase tracking-widest mt-1">Level {getActiveUser().level} {getDisplaySubclass()}</div>
+                  </div>
+                  <img
+                    src={props.user.avatar_url}
+                    alt={props.user.login}
+                    class="w-8 h-8 rounded-full border border-theme-border/40 shrink-0"
+                  />
+                </button>
+
+                <Show when={showProfileMenu()}>
+                  <div class="absolute right-0 top-full mt-2.5 w-44 rounded-2xl bg-theme-card border border-theme-border shadow-2xl z-50 py-1.5 overflow-hidden">
+                    <div class="px-4 py-2 border-b border-theme-border/20 text-left">
+                      <p class="font-montserrat text-xs font-bold text-theme-primary truncate">@{props.user.login}</p>
+                      <p class="text-[9px] text-theme-secondary font-molengo uppercase tracking-wider mt-0.5">{getDisplaySubclass()}</p>
+                    </div>
+                    <button
+                      onClick={(e) => {
+                        e.stopPropagation()
+                        setShowProfileMenu(false)
+                        props.onOpenUserSettings()
+                      }}
+                      class="w-full text-left px-4 py-2.5 text-xs font-montserrat font-bold text-theme-secondary hover:text-theme-primary hover:bg-theme-border-sub transition-colors cursor-pointer flex items-center gap-2"
+                    >
+                      <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+                      Settings
+                    </button>
+                    <button
+                      onClick={(e) => {
+                        e.stopPropagation()
+                        setShowProfileMenu(false)
+                        props.onLogout()
+                      }}
+                      class="w-full text-left px-4 py-2.5 text-xs font-montserrat font-bold text-red-400 hover:text-red-500 hover:bg-theme-border-sub transition-colors cursor-pointer border-t border-theme-border/20 flex items-center gap-2"
+                    >
+                      <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9"/></svg>
+                      Sign Out
+                    </button>
+                  </div>
+                </Show>
               </div>
             </div>
           </div>

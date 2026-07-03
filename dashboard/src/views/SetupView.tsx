@@ -24,6 +24,7 @@ interface SetupViewProps {
   onOffboard: (repoFullName: string) => Promise<void>
   onViewLeaderboard: (repoFullName: string) => void
   onLogout: () => void
+  onOpenUserSettings: () => void
 }
 
 export default function SetupView(props: SetupViewProps) {
@@ -32,10 +33,29 @@ export default function SetupView(props: SetupViewProps) {
   const [sortOrder, setSortOrder] = createSignal<'connected' | 'name' | 'contributors'>('connected')
   const [sortAsc, setSortAsc] = createSignal(false)
   const [activeMenu, setActiveMenu] = createSignal<string | null>(null)
+  const [showProfileMenu, setShowProfileMenu] = createSignal(false)
+
+  const getUserSubclass = () => {
+    const override = localStorage.getItem('repogee_preferred_class')
+    if (override && override !== 'auto') {
+      return override.charAt(0).toUpperCase() + override.slice(1) + " Developer"
+    }
+    return "Contributor"
+  }
+
+  const getUserTitle = () => {
+    const override = localStorage.getItem('repogee_title_prefix')
+    const username = props.user.name || props.user.login
+    if (override && override !== 'level-based' && override !== 'none') {
+      return `${override.charAt(0).toUpperCase() + override.slice(1)} ${username}`
+    }
+    return username
+  }
 
   onMount(() => {
     const handleDocumentClick = () => {
       setActiveMenu(null)
+      setShowProfileMenu(false)
     }
     window.addEventListener('click', handleDocumentClick)
     onCleanup(() => {
@@ -113,16 +133,55 @@ export default function SetupView(props: SetupViewProps) {
           </div>
 
           <div class="flex items-center gap-2 sm:gap-4">
-            <div class="flex items-center gap-2 sm:gap-3 border-r border-theme-border/20 pr-2 sm:pr-4">
-              <img
-                src={props.user.avatar_url}
-                alt={props.user.login}
-                class="w-7 h-7 rounded-full border border-theme-border/40"
-              />
-              <div class="hidden sm:block text-left">
-                <div class="font-montserrat text-xs font-bold leading-none text-theme-primary">{props.user.name || props.user.login}</div>
-                <div class="text-[9px] text-theme-secondary uppercase tracking-widest font-molengo mt-0.5">Contributor</div>
-              </div>
+            <div class="relative flex items-center pr-2 border-r border-theme-border/20">
+              <button
+                onClick={(e) => {
+                  e.stopPropagation()
+                  setShowProfileMenu(!showProfileMenu())
+                }}
+                class="flex items-center gap-2 sm:gap-3 text-left hover:bg-theme-border-sub/60 py-1.5 px-3 rounded-full border border-transparent hover:border-theme-border/40 transition-all cursor-pointer"
+              >
+                <img
+                  src={props.user.avatar_url}
+                  alt={props.user.login}
+                  class="w-7 h-7 rounded-full border border-theme-border/40 shrink-0"
+                />
+                <div class="hidden sm:block text-left">
+                  <div class="font-montserrat text-xs font-bold leading-none text-theme-primary">{getUserTitle()}</div>
+                  <div class="text-[9px] text-theme-secondary uppercase tracking-widest font-molengo mt-0.5">{getUserSubclass()}</div>
+                </div>
+              </button>
+
+              <Show when={showProfileMenu()}>
+                <div class="absolute right-0 top-full mt-2.5 w-44 rounded-2xl bg-theme-card border border-theme-border shadow-2xl z-50 py-1.5 overflow-hidden">
+                  <div class="px-4 py-2 border-b border-theme-border/20 text-left">
+                    <p class="font-montserrat text-xs font-bold text-theme-primary truncate">@{props.user.login}</p>
+                    <p class="text-[9px] text-theme-secondary font-molengo uppercase tracking-wider mt-0.5">{getUserSubclass()}</p>
+                  </div>
+                  <button
+                    onClick={(e) => {
+                      e.stopPropagation()
+                      setShowProfileMenu(false)
+                      props.onOpenUserSettings()
+                    }}
+                    class="w-full text-left px-4 py-2.5 text-xs font-montserrat font-bold text-theme-secondary hover:text-theme-primary hover:bg-theme-border-sub transition-colors cursor-pointer flex items-center gap-2"
+                  >
+                    <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+                    Settings
+                  </button>
+                  <button
+                    onClick={(e) => {
+                      e.stopPropagation()
+                      setShowProfileMenu(false)
+                      props.onLogout()
+                    }}
+                    class="w-full text-left px-4 py-2.5 text-xs font-montserrat font-bold text-red-400 hover:text-red-500 hover:bg-theme-border-sub transition-colors cursor-pointer border-t border-theme-border/20 flex items-center gap-2"
+                  >
+                    <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9"/></svg>
+                    Sign Out
+                  </button>
+                </div>
+              </Show>
             </div>
             <button
               onClick={props.onToggleTheme}
@@ -138,16 +197,6 @@ export default function SetupView(props: SetupViewProps) {
                   <path d="M6 .278a.77.77 0 0 1 .08.858 7.2 7.2 0 0 0-.878 3.46c0 4.021 3.278 7.277 7.318 7.277q.792-.001 1.533-.16a.79.79 0 0 1 .81.316.73.73 0 0 1-.031.893A8.35 8.35 0 0 1 8.344 16C3.734 16 0 12.286 0 7.71 0 4.266 2.114 1.312 5.124.06A.75.75 0 0 1 6 .278M4.858 1.311A7.27 7.27 0 0 0 1.025 7.71c0 4.02 3.279 7.276 7.319 7.276a7.32 7.32 0 0 0 5.205-2.162q-.506.063-1.029.063c-4.61 0-8.343-3.714-8.343-8.29 0-1.167.242-2.278.681-3.286"/>
                 </svg>
               )}
-            </button>
-            <button
-              onClick={props.onLogout}
-              class="p-2 text-theme-glaucous hover:text-theme-accent transition-colors duration-150 rounded-full hover:bg-theme-border-sub flex items-center justify-center cursor-pointer"
-              title="Log Out"
-            >
-              <svg class="w-4 h-4" viewBox="0 0 16 16" fill="currentColor">
-                <path fill-rule="evenodd" d="M10 12.5a.5.5 0 0 1-.5.5h-8a.5.5 0 0 1-.5-.5v-9a.5.5 0 0 1 .5-.5h8a.5.5 0 0 1 .5.5v2a.5.5 0 0 0 1 0v-2A1.5 1.5 0 0 0 9.5 2h-8A1.5 1.5 0 0 0 0 3.5v9A1.5 1.5 0 0 0 1.5 14h8a1.5 1.5 0 0 0 1.5-1.5v-2a.5.5 0 0 0-1 0z"/>
-                <path fill-rule="evenodd" d="M15.854 8.354a.5.5 0 0 0 0-.708l-3-3a.5.5 0 0 0-.708.708L14.293 7.5H5.5a.5.5 0 0 0 0 1h8.793l-2.147 2.146a.5.5 0 0 0 .708.708z"/>
-              </svg>
             </button>
           </div>
         </div>
