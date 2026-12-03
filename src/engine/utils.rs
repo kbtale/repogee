@@ -5,7 +5,7 @@ pub fn format_progress_bar(xp: u32, next_level_xp: u32) -> String {
     let percentage = (xp as f64 / next_level_xp as f64) * 100.0;
     let filled_blocks = ((percentage / 10.0).round() as usize).min(10);
     let empty_blocks = 10 - filled_blocks;
-    
+
     let mut bar = String::new();
     for _ in 0..filled_blocks {
         bar.push('█');
@@ -38,4 +38,3 @@ mod tests {
         assert_eq!(clean_title("FIX: BUG "), "fix: bug");
     }
 }
-
