@@ -1,6 +1,6 @@
+use crate::engine::classes::FuturisticClass;
 use chrono::{DateTime, Utc};
 use tracing::info;
-use crate::engine::classes::FuturisticClass;
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct UserStats {
@@ -29,14 +29,17 @@ pub fn parse_score_file(content: &str) -> Vec<UserStats> {
             let xp_raw = parts[4];
             let last_active_raw = parts.get(5).copied().unwrap_or("N/A");
 
-            if username_raw.eq_ignore_ascii_case("username") 
-                || username_raw.starts_with("---") 
-                || username_raw.is_empty() 
+            if username_raw.eq_ignore_ascii_case("username")
+                || username_raw.starts_with("---")
+                || username_raw.is_empty()
             {
                 continue;
             }
 
-            let username = username_raw.strip_prefix('@').unwrap_or(username_raw).to_string();
+            let username = username_raw
+                .strip_prefix('@')
+                .unwrap_or(username_raw)
+                .to_string();
 
             let mut class = FuturisticClass::BackendDeveloper;
             let mut subclass = "General Developer".to_string();
@@ -82,10 +85,10 @@ pub fn parse_score_file(content: &str) -> Vec<UserStats> {
 
 pub fn generate_score_file(stats: &[UserStats]) -> String {
     let mut md = String::new();
-    
+
     md.push_str("# 🏆 Repogee Leaderboard\n\n");
     md.push_str("Gamifying repository activity using Rust, serverless architecture, and GitHub webhooks.\n\n");
-    
+
     md.push_str("| Username | Class | Level | XP | Last Active |\n");
     md.push_str("| --- | --- | --- | --- | --- |\n");
 
@@ -160,7 +163,9 @@ mod tests {
                 last_active: None,
             }];
             let generated = generate_score_file(&stats);
-            assert!(generated.contains("| @charlie | Frontend Artisan: Architecture | 2 | 200 | N/A |"));
+            assert!(
+                generated.contains("| @charlie | Frontend Artisan: Architecture | 2 | 200 | N/A |")
+            );
         }
     }
 }

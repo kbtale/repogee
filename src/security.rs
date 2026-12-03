@@ -9,7 +9,11 @@ use tracing::{error, warn};
 
 type HmacSha256 = Hmac<Sha256>;
 
-pub fn verify_signature(secret: &str, signature_header: &str, body: &[u8]) -> Result<(), &'static str> {
+pub fn verify_signature(
+    secret: &str,
+    signature_header: &str,
+    body: &[u8],
+) -> Result<(), &'static str> {
     if !signature_header.starts_with("sha256=") {
         return Err("Signature header does not start with 'sha256='");
     }
@@ -30,7 +34,10 @@ pub struct VerifiedWebhookPayload(pub Bytes);
 impl FromRequest<crate::AppState> for VerifiedWebhookPayload {
     type Rejection = (StatusCode, String);
 
-    async fn from_request(req: Request<axum::body::Body>, state: &crate::AppState) -> Result<Self, Self::Rejection> {
+    async fn from_request(
+        req: Request<axum::body::Body>,
+        state: &crate::AppState,
+    ) -> Result<Self, Self::Rejection> {
         let (parts, body) = req.into_parts();
 
         let signature = parts
@@ -40,22 +47,30 @@ impl FromRequest<crate::AppState> for VerifiedWebhookPayload {
             .map(|s| s.to_string())
             .ok_or_else(|| {
                 warn!("Missing x-hub-signature-256 header");
-                (StatusCode::UNAUTHORIZED, "Missing x-hub-signature-256 header".to_string())
+                (
+                    StatusCode::UNAUTHORIZED,
+                    "Missing x-hub-signature-256 header".to_string(),
+                )
             })?;
 
         let bytes = Bytes::from_request(Request::from_parts(parts, body), state)
             .await
             .map_err(|e| {
                 error!("Failed to buffer request body: {:?}", e);
-                (StatusCode::BAD_REQUEST, "Failed to read request body".to_string())
+                (
+                    StatusCode::BAD_REQUEST,
+                    "Failed to read request body".to_string(),
+                )
             })?;
 
         verify_signature(&state.webhook_secret, &signature, &bytes).map_err(|err| {
             warn!("Webhook verification failed: {}", err);
-            (StatusCode::UNAUTHORIZED, format!("Invalid signature: {}", err))
+            (
+                StatusCode::UNAUTHORIZED,
+                format!("Invalid signature: {}", err),
+            )
         })?;
 
         Ok(VerifiedWebhookPayload(bytes))
     }
 }
-

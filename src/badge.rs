@@ -1,11 +1,11 @@
 pub fn generate_badge_svg(level: u32, class_name: &str) -> String {
     let left_text = "Repogee";
     let right_text = format!("Lvl {} {}", level, class_name);
-    
+
     let left_width = calculate_text_width(left_text) + 10;
     let right_width = calculate_text_width(&right_text) + 10;
     let total_width = left_width + right_width;
-    
+
     let right_color = match class_name {
         c if c.contains("Frontend") || c.contains("Artisan") || c.contains("Sculptor") => "#ff007f",
         c if c.contains("Backend") || c.contains("Systems") || c.contains("Architect") => "#00ffcc",
@@ -13,7 +13,7 @@ pub fn generate_badge_svg(level: u32, class_name: &str) -> String {
         c if c.contains("Database") || c.contains("NoSQL") || c.contains("Alchemist") => "#3498db",
         _ => "#007ec6",
     };
-    
+
     format!(
         r##"<svg xmlns="http://www.w3.org/2000/svg" width="{}" height="20">
   <linearGradient id="smooth" x2="0" y2="100%">

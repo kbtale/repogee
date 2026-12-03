@@ -1,15 +1,16 @@
-mod security;
-mod types;
+mod badge;
+mod config;
 mod engine;
 mod github;
-mod badge;
+mod security;
+mod types;
 
 use axum::{
-    extract::{State, Query},
-    http::{HeaderMap, StatusCode},
-    routing::{get, post},
-    response::IntoResponse,
     Router,
+    extract::{Query, State},
+    http::{HeaderMap, StatusCode},
+    response::IntoResponse,
+    routing::{get, post},
 };
 use chrono::Utc;
 use std::net::SocketAddr;
@@ -17,9 +18,9 @@ use tracing::{error, info, warn};
 
 use security::VerifiedWebhookPayload;
 use types::{
-    IssueCommentEvent, IssuesEvent, PullRequestEvent, PullRequestReviewEvent, PushEvent,
-    ReleaseEvent, GollumEvent, PullRequestReviewCommentEvent, CommitCommentEvent,
-    DiscussionEvent, DiscussionCommentEvent,
+    CommitCommentEvent, DiscussionCommentEvent, DiscussionEvent, GollumEvent, IssueCommentEvent,
+    IssuesEvent, PullRequestEvent, PullRequestReviewCommentEvent, PullRequestReviewEvent,
+    PushEvent, ReleaseEvent,
 };
 
 #[derive(Clone)]
@@ -31,16 +32,50 @@ pub struct AppState {
     pub base_url: String,
 }
 
+fn parse_git_name_status(stdout: &str) -> Vec<types::ChangedFile> {
+    let mut changed = Vec::new();
+    for line in stdout.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let parts: Vec<&str> = trimmed.split('\t').collect();
+        if parts.len() < 2 {
+            continue;
+        }
+        let code = parts[0].trim();
+        let (status, filename) = if code.starts_with('R') || code.starts_with('C') {
+            if parts.len() >= 3 {
+                ("modified".to_string(), parts[2].trim().to_string())
+            } else {
+                continue;
+            }
+        } else {
+            let status = match code {
+                "A" => "added".to_string(),
+                "M" => "modified".to_string(),
+                "D" => "deleted".to_string(),
+                other => other.to_ascii_lowercase(),
+            };
+            (status, parts[1].trim().to_string())
+        };
+        if !filename.is_empty() {
+            changed.push(types::ChangedFile { filename, status });
+        }
+    }
+    changed
+}
+
 fn get_local_changed_files() -> Vec<types::ChangedFile> {
     let output = std::process::Command::new("git")
         .args(["diff", "--name-status", "HEAD~1", "HEAD"])
         .output();
-    
+
     let stdout = match output {
         Ok(out) if out.status.success() => String::from_utf8_lossy(&out.stdout).to_string(),
         _ => {
             let fb = std::process::Command::new("git")
-                .args(["show", "--name-status", "--oneline", "HEAD"])
+                .args(["show", "--name-status", "--format=", "HEAD"])
                 .output();
             match fb {
                 Ok(out) if out.status.success() => String::from_utf8_lossy(&out.stdout).to_string(),
@@ -49,33 +84,48 @@ fn get_local_changed_files() -> Vec<types::ChangedFile> {
         }
     };
 
-    let mut changed = Vec::new();
-    for line in stdout.lines() {
-        let parts: Vec<&str> = line.split_whitespace().collect();
-        if parts.len() >= 2 {
-            let status = match parts[0] {
-                "A" => "added".to_string(),
-                "M" => "modified".to_string(),
-                "D" => "deleted".to_string(),
-                other => other.to_string(),
-            };
-            changed.push(types::ChangedFile {
-                filename: parts[1].to_string(),
-                status,
-            });
-        }
+    parse_git_name_status(&stdout)
+}
+
+fn resolve_pr_actor(event: &PullRequestEvent) -> String {
+    match event.action.as_str() {
+        "assigned" => event
+            .assignee
+            .as_ref()
+            .map(|u| u.login.clone())
+            .unwrap_or_else(|| event.sender.login.clone()),
+        "review_requested" => event
+            .requested_reviewer
+            .as_ref()
+            .map(|u| u.login.clone())
+            .unwrap_or_else(|| event.sender.login.clone()),
+        _ => event.pull_request.user.login.clone(),
     }
-    changed
+}
+
+fn resolve_issue_actor(event: &IssuesEvent) -> String {
+    if event.action == "assigned"
+        && let Some(assignee) = &event.assignee
+    {
+        return assignee.login.clone();
+    }
+    event.sender.login.clone()
 }
 
 async fn run_local_cli() -> Result<(), anyhow::Error> {
     info!("Running Repogee in local CLI mode");
 
+    let cfg = config::load_local_config(std::path::Path::new("."));
+    if !cfg.should_run_in_mode(config::TrackingMode::Action) {
+        info!("Repository config disables Action mode, exiting");
+        return Ok(());
+    }
+
     let event_name = std::env::var("GITHUB_EVENT_NAME")
         .map_err(|_| anyhow::anyhow!("GITHUB_EVENT_NAME environment variable not set"))?;
     let event_path = std::env::var("GITHUB_EVENT_PATH")
         .map_err(|_| anyhow::anyhow!("GITHUB_EVENT_PATH environment variable not set"))?;
-    let score_path = std::env::var("REPOGEE_SCORE_PATH").unwrap_or_else(|_| "SCORE.md".to_string());
+    let score_path = std::env::var("REPOGEE_SCORE_PATH").unwrap_or_else(|_| cfg.score_path.clone());
 
     info!("Event Name: {}", event_name);
     info!("Event Path: {}", event_path);
@@ -98,31 +148,47 @@ async fn run_local_cli() -> Result<(), anyhow::Error> {
                 .map_err(|e| anyhow::anyhow!("Failed to parse PullRequestEvent: {:?}", e))?;
             let action = &event.action;
             let is_merged = event.pull_request.merged.unwrap_or(false);
-            let username = event.pull_request.user.login.clone();
+            let username = resolve_pr_actor(&event);
 
-            if action != "opened" && action != "assigned" && action != "review_requested" && !(action == "closed" && is_merged) {
+            if cfg.should_ignore_actor(&username) {
+                info!("Ignoring configured actor @{}", username);
+                return Ok(());
+            }
+
+            if action != "opened"
+                && action != "assigned"
+                && action != "review_requested"
+                && !(action == "closed" && is_merged)
+            {
                 info!("PR action '{}' is not tracked for XP, exiting", action);
                 return Ok(());
             }
 
             let changed_files = get_local_changed_files();
-            let file_names: Vec<String> = changed_files.iter().map(|f| f.filename.clone()).collect();
+            let file_names: Vec<String> =
+                changed_files.iter().map(|f| f.filename.clone()).collect();
             let dominant_class = engine::classes::classify_dominant_class(&file_names);
 
             let pr_body = event.pull_request.body.as_deref().unwrap_or("");
             let pr_title = event.pull_request.title.as_deref().unwrap_or("");
 
-            let last_active = stats.iter()
-                .find(|u| u.username.eq_ignore_ascii_case(&username))
-                .and_then(|u| u.last_active);
-            let streak = engine::calculator::calculate_streak_tier(last_active);
+            let streak = if action == "closed" && is_merged {
+                let last_active = stats
+                    .iter()
+                    .find(|u| u.username.eq_ignore_ascii_case(&username))
+                    .and_then(|u| u.last_active);
+                engine::calculator::calculate_streak_tier(last_active)
+            } else {
+                engine::calculator::StreakTier::None
+            };
 
-            let xp_to_add = engine::calculator::calculate_pr_xp(
+            let xp_to_add = engine::calculator::calculate_pr_xp_with_config(
                 &event,
                 &changed_files,
                 pr_body,
                 pr_title,
                 streak,
+                &cfg,
             );
 
             (username, xp_to_add, dominant_class)
@@ -131,36 +197,51 @@ async fn run_local_cli() -> Result<(), anyhow::Error> {
             let event: IssuesEvent = serde_json::from_slice(&payload_bytes)
                 .map_err(|e| anyhow::anyhow!("Failed to parse IssuesEvent: {:?}", e))?;
             let action = &event.action;
-            let username = event.sender.login.clone();
+            let username = resolve_issue_actor(&event);
             let is_completed = event.issue.state_reason.as_deref() == Some("completed");
+
+            if cfg.should_ignore_actor(&username) {
+                info!("Ignoring configured actor @{}", username);
+                return Ok(());
+            }
 
             if action != "opened" && action != "assigned" && !(action == "closed" && is_completed) {
                 info!("Issue action '{}' not tracked for XP, exiting", action);
                 return Ok(());
             }
 
-            let last_active = stats.iter()
+            let last_active = stats
+                .iter()
                 .find(|u| u.username.eq_ignore_ascii_case(&username))
                 .and_then(|u| u.last_active);
             let streak = engine::calculator::calculate_streak_tier(last_active);
-            let xp_to_add = engine::calculator::calculate_issue_xp(&event, streak);
+            let xp_to_add =
+                engine::calculator::calculate_issue_xp_with_config(&event, streak, &cfg);
             (username, xp_to_add, None)
         }
         "issue_comment" => {
             let event: IssueCommentEvent = serde_json::from_slice(&payload_bytes)
                 .map_err(|e| anyhow::anyhow!("Failed to parse IssueCommentEvent: {:?}", e))?;
-            
+
             if event.action != "created" {
-                info!("Issue comment action '{}' is not tracked for XP, exiting", event.action);
+                info!(
+                    "Issue comment action '{}' is not tracked for XP, exiting",
+                    event.action
+                );
                 return Ok(());
             }
 
             let username = event.comment.user.login.clone();
-            let last_active = stats.iter()
+            if cfg.should_ignore_actor(&username) {
+                return Ok(());
+            }
+            let last_active = stats
+                .iter()
                 .find(|u| u.username.eq_ignore_ascii_case(&username))
                 .and_then(|u| u.last_active);
             let streak = engine::calculator::calculate_streak_tier(last_active);
-            let xp_to_add = engine::calculator::calculate_comment_xp(&event, streak);
+            let xp_to_add =
+                engine::calculator::calculate_comment_xp_with_config(&event, streak, &cfg);
             (username, xp_to_add, None)
         }
         "pull_request_review" => {
@@ -172,18 +253,26 @@ async fn run_local_cli() -> Result<(), anyhow::Error> {
             }
 
             let username = event.review.user.login.clone();
-            let last_active = stats.iter()
+            if cfg.should_ignore_actor(&username) {
+                return Ok(());
+            }
+            let last_active = stats
+                .iter()
                 .find(|u| u.username.eq_ignore_ascii_case(&username))
                 .and_then(|u| u.last_active);
             let streak = engine::calculator::calculate_streak_tier(last_active);
-            let xp_to_add = engine::calculator::calculate_review_xp(&event, streak);
+            let xp_to_add =
+                engine::calculator::calculate_review_xp_with_config(&event, streak, &cfg);
             (username, xp_to_add, None)
         }
         "push" => {
             let event: PushEvent = serde_json::from_slice(&payload_bytes)
                 .map_err(|e| anyhow::anyhow!("Failed to parse PushEvent: {:?}", e))?;
-            
+
             let username = event.sender.login.clone();
+            if cfg.should_ignore_actor(&username) {
+                return Ok(());
+            }
 
             let mut touched_files = std::collections::HashSet::new();
             for commit in &event.commits {
@@ -205,7 +294,7 @@ async fn run_local_cli() -> Result<(), anyhow::Error> {
 
             let files_list: Vec<String> = touched_files.into_iter().collect();
             let dominant_class = engine::classes::classify_dominant_class(&files_list);
-            let xp_to_add = engine::calculator::calculate_push_xp(&event);
+            let xp_to_add = engine::calculator::calculate_push_xp_with_config(&event, &cfg);
 
             (username, xp_to_add, dominant_class)
         }
@@ -213,20 +302,33 @@ async fn run_local_cli() -> Result<(), anyhow::Error> {
             let event: ReleaseEvent = serde_json::from_slice(&payload_bytes)
                 .map_err(|e| anyhow::anyhow!("Failed to parse ReleaseEvent: {:?}", e))?;
             let username = event.sender.login.clone();
-            let xp_to_add = engine::calculator::calculate_release_xp(&event.action);
+            if cfg.should_ignore_actor(&username) {
+                return Ok(());
+            }
+            let xp_to_add =
+                engine::calculator::calculate_release_xp_with_config(&event.action, &cfg);
             (username, xp_to_add, None)
         }
         "gollum" => {
             let event: GollumEvent = serde_json::from_slice(&payload_bytes)
                 .map_err(|e| anyhow::anyhow!("Failed to parse GollumEvent: {:?}", e))?;
             let username = event.sender.login.clone();
-            let xp_to_add = engine::calculator::calculate_wiki_xp() * event.pages.len() as u32;
+            if cfg.should_ignore_actor(&username) {
+                return Ok(());
+            }
+            let xp_to_add =
+                engine::calculator::calculate_wiki_xp_with_config(&cfg) * event.pages.len() as u32;
             (username, xp_to_add, None)
         }
         "pull_request_review_comment" => {
             let event: PullRequestReviewCommentEvent = serde_json::from_slice(&payload_bytes)
-                .map_err(|e| anyhow::anyhow!("Failed to parse PullRequestReviewCommentEvent: {:?}", e))?;
+                .map_err(|e| {
+                    anyhow::anyhow!("Failed to parse PullRequestReviewCommentEvent: {:?}", e)
+                })?;
             let username = event.sender.login.clone();
+            if cfg.should_ignore_actor(&username) {
+                return Ok(());
+            }
             let xp_to_add = engine::calculator::calculate_inline_comment_xp(&event.action);
             (username, xp_to_add, None)
         }
@@ -234,6 +336,9 @@ async fn run_local_cli() -> Result<(), anyhow::Error> {
             let event: CommitCommentEvent = serde_json::from_slice(&payload_bytes)
                 .map_err(|e| anyhow::anyhow!("Failed to parse CommitCommentEvent: {:?}", e))?;
             let username = event.sender.login.clone();
+            if cfg.should_ignore_actor(&username) {
+                return Ok(());
+            }
             let xp_to_add = engine::calculator::calculate_commit_comment_xp(&event.action);
             (username, xp_to_add, None)
         }
@@ -241,6 +346,9 @@ async fn run_local_cli() -> Result<(), anyhow::Error> {
             let event: DiscussionEvent = serde_json::from_slice(&payload_bytes)
                 .map_err(|e| anyhow::anyhow!("Failed to parse DiscussionEvent: {:?}", e))?;
             let username = event.sender.login.clone();
+            if cfg.should_ignore_actor(&username) {
+                return Ok(());
+            }
             let xp_to_add = engine::calculator::calculate_discussion_xp(&event.action);
             (username, xp_to_add, None)
         }
@@ -248,6 +356,9 @@ async fn run_local_cli() -> Result<(), anyhow::Error> {
             let event: DiscussionCommentEvent = serde_json::from_slice(&payload_bytes)
                 .map_err(|e| anyhow::anyhow!("Failed to parse DiscussionCommentEvent: {:?}", e))?;
             let username = event.sender.login.clone();
+            if cfg.should_ignore_actor(&username) {
+                return Ok(());
+            }
             let xp_to_add = engine::calculator::calculate_discussion_comment_xp(&event.action);
             (username, xp_to_add, None)
         }
@@ -258,7 +369,10 @@ async fn run_local_cli() -> Result<(), anyhow::Error> {
     };
 
     if xp_to_add == 0 && dominant_class.is_none() {
-        info!("No XP earned and no class updates for @{} from this event", username);
+        info!(
+            "No XP earned and no class updates for @{} from this event",
+            username
+        );
         return Ok(());
     }
 
@@ -269,13 +383,16 @@ async fn run_local_cli() -> Result<(), anyhow::Error> {
     std::fs::write(score_path, new_score_content)
         .map_err(|e| anyhow::anyhow!("Failed to write to SCORE.md: {:?}", e))?;
 
-    info!("Successfully updated SCORE.md locally for @{} (+{} XP)", username, xp_to_add);
+    info!(
+        "Successfully updated SCORE.md locally for @{} (+{} XP)",
+        username, xp_to_add
+    );
     Ok(())
 }
 
 #[tokio::main]
 async fn main() {
-    rustls::crypto::ring::default_provider()
+    rustls::crypto::aws_lc_rs::default_provider()
         .install_default()
         .expect("Failed to install default CryptoProvider");
 
@@ -288,7 +405,9 @@ async fn main() {
     let args: Vec<String> = std::env::args().collect();
     let is_local = args.contains(&"--local".to_string())
         || args.contains(&"-l".to_string())
-        || std::env::var("GITHUB_ACTIONS").map(|val| val == "true").unwrap_or(false);
+        || std::env::var("GITHUB_ACTIONS")
+            .map(|val| val == "true")
+            .unwrap_or(false);
 
     if is_local {
         if let Err(e) = run_local_cli().await {
@@ -307,8 +426,7 @@ async fn main() {
 
     let client_id = std::env::var("GITHUB_CLIENT_ID").unwrap_or_default();
     let client_secret = std::env::var("GITHUB_CLIENT_SECRET").unwrap_or_default();
-    let base_url = std::env::var("BASE_URL")
-        .expect("BASE_URL must be set");
+    let base_url = std::env::var("BASE_URL").expect("BASE_URL must be set");
 
     let state = AppState {
         webhook_secret,
@@ -318,8 +436,9 @@ async fn main() {
         base_url,
     };
 
-    let frontend_url = std::env::var("FRONTEND_URL").unwrap_or_else(|_| "http://localhost:5173".to_string());
-    
+    let frontend_url =
+        std::env::var("FRONTEND_URL").unwrap_or_else(|_| "http://localhost:5173".to_string());
+
     let cors = tower_http::cors::CorsLayer::new()
         .allow_origin(vec![
             axum::http::HeaderValue::from_static("http://localhost:5173"),
@@ -402,17 +521,26 @@ async fn callback_handler(
         .send()
         .await;
 
-    let frontend_url = std::env::var("FRONTEND_URL").unwrap_or_else(|_| "http://localhost:5173".to_string());
+    let frontend_url =
+        std::env::var("FRONTEND_URL").unwrap_or_else(|_| "http://localhost:5173".to_string());
 
     match res {
         Ok(response) => {
             if let Ok(token_res) = response.json::<AccessTokenResponse>().await {
-                axum::response::Redirect::temporary(&format!("{}/?token={}", frontend_url, token_res.access_token))
+                axum::response::Redirect::temporary(&format!(
+                    "{}/?token={}",
+                    frontend_url, token_res.access_token
+                ))
             } else {
-                axum::response::Redirect::temporary(&format!("{}/?error=token_parsing_failed", frontend_url))
+                axum::response::Redirect::temporary(&format!(
+                    "{}/?error=token_parsing_failed",
+                    frontend_url
+                ))
             }
         }
-        Err(_) => axum::response::Redirect::temporary(&format!("{}/?error=auth_failed", frontend_url)),
+        Err(_) => {
+            axum::response::Redirect::temporary(&format!("{}/?error=auth_failed", frontend_url))
+        }
     }
 }
 
@@ -425,14 +553,20 @@ async fn leaderboard_handler(
     headers: HeaderMap,
     axum::extract::Query(query): axum::extract::Query<LeaderboardQuery>,
 ) -> Result<impl IntoResponse, (axum::http::StatusCode, String)> {
-    let score_content = if let (Some(repo_full_name), Some(auth_header)) = (query.repo, headers.get("Authorization").and_then(|h| h.to_str().ok())) {
+    let score_content = if let (Some(repo_full_name), Some(auth_header)) = (
+        query.repo,
+        headers.get("Authorization").and_then(|h| h.to_str().ok()),
+    ) {
         if let Some(token) = auth_header.strip_prefix("Bearer ") {
             let octo = octocrab::Octocrab::builder()
                 .personal_token(token.to_string())
                 .build()
                 .map_err(|e| {
                     error!("Octocrab build failed: {}", e);
-                    (axum::http::StatusCode::INTERNAL_SERVER_ERROR, "Internal authentication error".to_string())
+                    (
+                        axum::http::StatusCode::INTERNAL_SERVER_ERROR,
+                        "Internal authentication error".to_string(),
+                    )
                 })?;
             let parts: Vec<&str> = repo_full_name.split('/').collect();
             if parts.len() == 2 {
@@ -449,9 +583,11 @@ async fn leaderboard_handler(
             github::parser::get_default_score_file()
         }
     } else {
-        let score_path = std::env::var("REPOGEE_SCORE_PATH").unwrap_or_else(|_| "SCORE.md".to_string());
+        let score_path =
+            std::env::var("REPOGEE_SCORE_PATH").unwrap_or_else(|_| "SCORE.md".to_string());
         if std::path::Path::new(&score_path).exists() {
-            std::fs::read_to_string(&score_path).unwrap_or_else(|_| github::parser::get_default_score_file())
+            std::fs::read_to_string(&score_path)
+                .unwrap_or_else(|_| github::parser::get_default_score_file())
         } else {
             github::parser::get_default_score_file()
         }
@@ -479,18 +615,29 @@ async fn repos_handler(
     let auth_header = headers
         .get("Authorization")
         .and_then(|h| h.to_str().ok())
-        .ok_or_else(|| (axum::http::StatusCode::UNAUTHORIZED, "Missing Authorization header".to_string()))?;
+        .ok_or_else(|| {
+            (
+                axum::http::StatusCode::UNAUTHORIZED,
+                "Missing Authorization header".to_string(),
+            )
+        })?;
 
-    let token = auth_header
-        .strip_prefix("Bearer ")
-        .ok_or_else(|| (axum::http::StatusCode::BAD_REQUEST, "Invalid Authorization token format".to_string()))?;
+    let token = auth_header.strip_prefix("Bearer ").ok_or_else(|| {
+        (
+            axum::http::StatusCode::BAD_REQUEST,
+            "Invalid Authorization token format".to_string(),
+        )
+    })?;
 
     let octo = octocrab::Octocrab::builder()
         .personal_token(token.to_string())
         .build()
         .map_err(|e| {
             error!("Octocrab build failed: {}", e);
-            (axum::http::StatusCode::INTERNAL_SERVER_ERROR, "Internal authentication error".to_string())
+            (
+                axum::http::StatusCode::INTERNAL_SERVER_ERROR,
+                "Internal authentication error".to_string(),
+            )
         })?;
 
     let page = octo
@@ -501,7 +648,10 @@ async fn repos_handler(
         .await
         .map_err(|e| {
             error!("Failed to fetch user repos: {}", e);
-            (axum::http::StatusCode::INTERNAL_SERVER_ERROR, "Failed to fetch repositories".to_string())
+            (
+                axum::http::StatusCode::INTERNAL_SERVER_ERROR,
+                "Failed to fetch repositories".to_string(),
+            )
         })?;
 
     let mut installed_repos = std::collections::HashSet::new();
@@ -516,11 +666,17 @@ async fn repos_handler(
         repositories: Vec<serde_json::Value>,
     }
 
-    if let Ok(inst_res) = octo.get::<UserInstallationsResponse, _, _>("/user/installations", None::<&()>).await {
+    if let Ok(inst_res) = octo
+        .get::<UserInstallationsResponse, _, _>("/user/installations", None::<&()>)
+        .await
+    {
         for inst in inst_res.installations {
             if let Some(inst_id) = inst.get("id").and_then(|id| id.as_u64()) {
                 let url = format!("/user/installations/{}/repositories", inst_id);
-                if let Ok(repos_res) = octo.get::<InstallationReposResponse, _, _>(&url, None::<&()>).await {
+                if let Ok(repos_res) = octo
+                    .get::<InstallationReposResponse, _, _>(&url, None::<&()>)
+                    .await
+                {
                     for r in repos_res.repositories {
                         if let Some(r_id) = r.get("id").and_then(|id| id.as_u64()) {
                             installed_repos.insert(r_id);
@@ -553,19 +709,19 @@ async fn repos_handler(
                     .path("SCORE.md")
                     .send()
                     .await;
-                if let Ok(content_items) = res {
-                    if let Some(file_content) = content_items.items.first() {
-                        if let Some(decoded) = file_content.decoded_content() {
-                            onboarded = true;
-                            let stats = github::parser::parse_score_file(&decoded);
-                            contributors_count = Some(stats.len() as u32);
-                        }
-                    }
+                if let Ok(content_items) = res
+                    && let Some(file_content) = content_items.items.first()
+                    && let Some(decoded) = file_content.decoded_content()
+                {
+                    onboarded = true;
+                    let stats = github::parser::parse_score_file(&decoded);
+                    contributors_count = Some(stats.len() as u32);
                 }
-                if !onboarded {
-                    if let Ok(contrib_page) = octo.repos(owner, r_name).list_contributors().send().await {
-                        contributors_count = Some(contrib_page.items.len() as u32);
-                    }
+                if !onboarded
+                    && let Ok(contrib_page) =
+                        octo.repos(owner, r_name).list_contributors().send().await
+                {
+                    contributors_count = Some(contrib_page.items.len() as u32);
                 }
             }
             GithubRepoInfo {
@@ -604,37 +760,65 @@ async fn onboard_handler(
     let auth_header = headers
         .get("Authorization")
         .and_then(|h| h.to_str().ok())
-        .ok_or_else(|| (StatusCode::UNAUTHORIZED, "Missing Authorization header".to_string()))?;
+        .ok_or_else(|| {
+            (
+                StatusCode::UNAUTHORIZED,
+                "Missing Authorization header".to_string(),
+            )
+        })?;
 
-    let _token = auth_header
-        .strip_prefix("Bearer ")
-        .ok_or_else(|| (StatusCode::BAD_REQUEST, "Invalid Authorization token format".to_string()))?;
+    let _token = auth_header.strip_prefix("Bearer ").ok_or_else(|| {
+        (
+            StatusCode::BAD_REQUEST,
+            "Invalid Authorization token format".to_string(),
+        )
+    })?;
 
     let parts: Vec<&str> = payload.repo_full_name.split('/').collect();
     if parts.len() != 2 {
-        return Err((StatusCode::BAD_REQUEST, "Invalid repo_full_name format".to_string()));
+        return Err((
+            StatusCode::BAD_REQUEST,
+            "Invalid repo_full_name format".to_string(),
+        ));
     }
     let owner = parts[0];
     let repo = parts[1];
 
-    let app_id_str = std::env::var("GITHUB_APP_ID")
-        .map_err(|_| (StatusCode::INTERNAL_SERVER_ERROR, "GITHUB_APP_ID not set".to_string()))?;
-    let app_id = app_id_str.parse::<u64>()
-        .map_err(|_| (StatusCode::INTERNAL_SERVER_ERROR, "GITHUB_APP_ID is not a valid number".to_string()))?;
-    let private_key_pem = std::env::var("GITHUB_PRIVATE_KEY")
-        .map_err(|_| (StatusCode::INTERNAL_SERVER_ERROR, "GITHUB_PRIVATE_KEY not set".to_string()))?;
+    let app_id_str = std::env::var("GITHUB_APP_ID").map_err(|_| {
+        (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "GITHUB_APP_ID not set".to_string(),
+        )
+    })?;
+    let app_id = app_id_str.parse::<u64>().map_err(|_| {
+        (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "GITHUB_APP_ID is not a valid number".to_string(),
+        )
+    })?;
+    let private_key_pem = std::env::var("GITHUB_PRIVATE_KEY").map_err(|_| {
+        (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "GITHUB_PRIVATE_KEY not set".to_string(),
+        )
+    })?;
     let private_key_pem = private_key_pem.trim_matches('"');
-    let key = jsonwebtoken::EncodingKey::from_rsa_pem(private_key_pem.as_bytes())
-        .map_err(|e| {
-            error!("Invalid private key: {}", e);
-            (StatusCode::INTERNAL_SERVER_ERROR, "Internal configuration error".to_string())
-        })?;
+    let key = jsonwebtoken::EncodingKey::from_rsa_pem(private_key_pem.as_bytes()).map_err(|e| {
+        error!("Invalid private key: {}", e);
+        (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Internal configuration error".to_string(),
+        )
+    })?;
     let app_client = octocrab::Octocrab::builder()
         .app(octocrab::models::AppId(app_id), key)
         .build()
         .map_err(|e| {
             error!("Failed to build app client: {}", e);
-            (StatusCode::INTERNAL_SERVER_ERROR, "Internal configuration error".to_string())
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Internal configuration error".to_string(),
+            )
         })?;
     let installation = match app_client
         .apps()
@@ -650,17 +834,20 @@ async fn onboard_handler(
             };
             if is_404 {
                 let mut install_url = "https://github.com/apps/repogee".to_string();
-                if let Ok(app_info) = app_client.get::<serde_json::Value, _, _>("/app", None::<&()>).await {
-                    if let Some(html_url) = app_info.get("html_url").and_then(|v| v.as_str()) {
-                        install_url = format!("{}/installations/new", html_url);
-                    }
+                if let Ok(app_info) = app_client
+                    .get::<serde_json::Value, _, _>("/app", None::<&()>)
+                    .await
+                    && let Some(html_url) = app_info.get("html_url").and_then(|v| v.as_str())
+                {
+                    install_url = format!("{}/installations/new", html_url);
                 }
-                if let Ok(inst_page) = app_client.apps().installations().send().await {
-                    if let Some(matching_inst) = inst_page.items.into_iter().find(|inst| {
-                        inst.account.login.eq_ignore_ascii_case(owner)
-                    }) {
-                        install_url = matching_inst.html_url.clone().unwrap_or(install_url);
-                    }
+                if let Ok(inst_page) = app_client.apps().installations().send().await
+                    && let Some(matching_inst) = inst_page
+                        .items
+                        .into_iter()
+                        .find(|inst| inst.account.login.eq_ignore_ascii_case(owner))
+                {
+                    install_url = matching_inst.html_url.clone().unwrap_or(install_url);
                 }
                 let body = format!(
                     "{{\"error\":\"not_installed\",\"message\":\"The GitHub App is not installed on this repository.\",\"install_url\":\"{}\"}}",
@@ -669,50 +856,82 @@ async fn onboard_handler(
                 return Err((StatusCode::FORBIDDEN, body));
             }
             error!("Failed to get repository installation: {}", e);
-            return Err((StatusCode::INTERNAL_SERVER_ERROR, "Failed to retrieve repository installation details".to_string()));
+            return Err((
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Failed to retrieve repository installation details".to_string(),
+            ));
         }
     };
-    let octo = app_client
-        .installation(installation.id)
-        .map_err(|e| {
-            error!("Failed to build installation client: {}", e);
-            (StatusCode::INTERNAL_SERVER_ERROR, "Internal configuration error".to_string())
-        })?;
+    let octo = app_client.installation(installation.id).map_err(|e| {
+        error!("Failed to build installation client: {}", e);
+        (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Internal configuration error".to_string(),
+        )
+    })?;
 
     let content_path = "SCORE.md";
-    let (mut user_stats, existing_sha) = match github::state::fetch_score_file(&octo, owner, repo).await {
-        Ok((content, sha)) => {
-            let parsed = github::parser::parse_score_file(&content);
-            if parsed.is_empty() {
-                warn!("Fetched SCORE.md was empty or failed to parse for {}/{}", owner, repo);
+    let (mut user_stats, existing_sha) =
+        match github::state::fetch_score_file(&octo, owner, repo).await {
+            Ok((content, sha)) => {
+                let parsed = github::parser::parse_score_file(&content);
+                if parsed.is_empty() {
+                    warn!(
+                        "Fetched SCORE.md was empty or failed to parse for {}/{}",
+                        owner, repo
+                    );
+                }
+                (parsed, sha)
             }
-            (parsed, sha)
-        }
-        Err(e) => {
-            info!("No existing SCORE.md found or failed to fetch for {}/{}: {}", owner, repo, e);
-            (Vec::new(), None)
-        }
-    };
+            Err(e) => {
+                info!(
+                    "No existing SCORE.md found or failed to fetch for {}/{}: {}",
+                    owner, repo, e
+                );
+                (Vec::new(), None)
+            }
+        };
 
     let mut user_login = None;
     if let Ok(user_client) = octocrab::Octocrab::builder()
         .personal_token(_token.to_string())
         .build()
+        && let Ok(user) = user_client.current().user().await
     {
-        if let Ok(user) = user_client.current().user().await {
-            user_login = Some(user.login);
-        }
+        user_login = Some(user.login);
     }
+
+    let default_seed_profile = match octo.repos(owner, repo).get().await {
+        Ok(repo_meta) => repo_meta
+            .language
+            .and_then(|v| v.as_str().map(ToString::to_string))
+            .and_then(|lang| engine::classes::classify_primary_language(&lang)),
+        Err(_) => None,
+    }
+    .unwrap_or_else(|| {
+        (
+            engine::classes::FuturisticClass::BackendDeveloper,
+            "General Developer".to_string(),
+        )
+    });
 
     match octo.repos(owner, repo).list_contributors().send().await {
         Ok(contrib_page) => {
-            info!("Fetched {} contributors from GitHub API for {}/{}", contrib_page.items.len(), owner, repo);
+            info!(
+                "Fetched {} contributors from GitHub API for {}/{}",
+                contrib_page.items.len(),
+                owner,
+                repo
+            );
             for contributor in contrib_page.items {
                 let username = contributor.author.login.clone();
                 let api_contributions = contributor.contributions;
                 let api_xp = api_contributions * 20;
 
-                if let Some(existing_user) = user_stats.iter_mut().find(|u| u.username.eq_ignore_ascii_case(&username)) {
+                if let Some(existing_user) = user_stats
+                    .iter_mut()
+                    .find(|u| u.username.eq_ignore_ascii_case(&username))
+                {
                     if api_xp > existing_user.xp {
                         existing_user.xp = api_xp;
                         existing_user.level = engine::calculator::calculate_level(api_xp);
@@ -721,8 +940,8 @@ async fn onboard_handler(
                     let level = engine::calculator::calculate_level(api_xp);
                     user_stats.push(github::parser::UserStats {
                         username,
-                        class: engine::classes::FuturisticClass::BackendDeveloper,
-                        subclass: "General Developer".to_string(),
+                        class: default_seed_profile.0,
+                        subclass: default_seed_profile.1.clone(),
                         level,
                         xp: api_xp,
                         last_active: None,
@@ -731,27 +950,36 @@ async fn onboard_handler(
             }
         }
         Err(e) => {
-            warn!("Failed to fetch contributors list from GitHub API for {}/{}: {}", owner, repo, e);
+            warn!(
+                "Failed to fetch contributors list from GitHub API for {}/{}: {}",
+                owner, repo, e
+            );
         }
     }
 
     if user_stats.is_empty() {
         if let Some(username) = user_login {
-            info!("User stats is empty after contributors fetch; seeding with onboarding user {}", username);
+            info!(
+                "User stats is empty after contributors fetch; seeding with onboarding user {}",
+                username
+            );
             user_stats.push(github::parser::UserStats {
                 username,
-                class: engine::classes::FuturisticClass::BackendDeveloper,
-                subclass: "General Developer".to_string(),
+                class: default_seed_profile.0,
+                subclass: default_seed_profile.1.clone(),
                 level: 1,
                 xp: 20,
                 last_active: None,
             });
         } else {
-            info!("User stats is empty and user login not fetched; seeding with repo owner {}", owner);
+            info!(
+                "User stats is empty and user login not fetched; seeding with repo owner {}",
+                owner
+            );
             user_stats.push(github::parser::UserStats {
                 username: owner.to_string(),
-                class: engine::classes::FuturisticClass::BackendDeveloper,
-                subclass: "General Developer".to_string(),
+                class: default_seed_profile.0,
+                subclass: default_seed_profile.1,
                 level: 1,
                 xp: 20,
                 last_active: None,
@@ -759,20 +987,29 @@ async fn onboard_handler(
         }
     }
 
-    user_stats.sort_by(|a, b| b.xp.cmp(&a.xp));
+    user_stats.sort_by_key(|a| std::cmp::Reverse(a.xp));
     let updated_score = github::parser::generate_score_file(&user_stats);
 
     let score_created = existing_sha.is_none();
     let save_res = match existing_sha {
         Some(sha) => {
             octo.repos(owner, repo)
-                .update_file(content_path, "chore: update repogee SCORE.md", updated_score, sha)
+                .update_file(
+                    content_path,
+                    "chore: update repogee SCORE.md",
+                    updated_score,
+                    sha,
+                )
                 .send()
                 .await
         }
         None => {
             octo.repos(owner, repo)
-                .create_file(content_path, "chore: initialize repogee SCORE.md", updated_score)
+                .create_file(
+                    content_path,
+                    "chore: initialize repogee SCORE.md",
+                    updated_score,
+                )
                 .send()
                 .await
         }
@@ -785,7 +1022,6 @@ async fn onboard_handler(
             "Failed to save leaderboard file".to_string(),
         ));
     }
-
 
     let workflow_path = ".github/workflows/repogee.yml";
     let workflow_content = "name: Repogee Leaderboard\n\non:\n  pull_request:\n    types: [opened, closed]\n  issues:\n    types: [opened, closed]\n  issue_comment:\n    types: [created]\n  push:\n    branches: [main]\n\npermissions:\n  contents: write\n\njobs:\n  gamify:\n    runs-on: ubuntu-latest\n    steps:\n      - name: Checkout Code\n        uses: actions/checkout@v4\n        with:\n          fetch-depth: 0\n\n      - name: Run Repogee Leaderboard\n        uses: kbtale/repogee@main\n";
@@ -805,8 +1041,8 @@ async fn onboard_handler(
                     Some(decoded) => decoded != workflow_content,
                     None => true,
                 };
-                if needs_update {
-                    if let Err(e) = octo
+                if needs_update
+                    && let Err(e) = octo
                         .repos(owner, repo)
                         .update_file(
                             workflow_path,
@@ -816,20 +1052,23 @@ async fn onboard_handler(
                         )
                         .send()
                         .await
-                    {
-                        error!("Failed to update repogee.yml in {}/{}: {}", owner, repo, e);
-                        return Err((
-                            axum::http::StatusCode::INTERNAL_SERVER_ERROR,
-                            "Failed to update repository integration workflow".to_string(),
-                        ));
-                    }
+                {
+                    error!("Failed to update repogee.yml in {}/{}: {}", owner, repo, e);
+                    return Err((
+                        axum::http::StatusCode::INTERNAL_SERVER_ERROR,
+                        "Failed to update repository integration workflow".to_string(),
+                    ));
                 }
             }
         }
         Err(_) => {
             if let Err(e) = octo
                 .repos(owner, repo)
-                .create_file(workflow_path, "chore: create repogee workflow", workflow_content)
+                .create_file(
+                    workflow_path,
+                    "chore: create repogee workflow",
+                    workflow_content,
+                )
                 .send()
                 .await
             {
@@ -866,7 +1105,10 @@ async fn onboard_handler(
 
     let webhook_status = match octo.repos(owner, repo).create_hook(hook).await {
         Ok(created_hook) => {
-            info!("Created webhook in {}/{} (id: {})", owner, repo, created_hook.id);
+            info!(
+                "Created webhook in {}/{} (id: {})",
+                owner, repo, created_hook.id
+            );
             "created"
         }
         Err(e) => {
@@ -875,21 +1117,34 @@ async fn onboard_handler(
                     info!("Webhook already exists in {}/{}", owner, repo);
                     "already_exists"
                 } else {
-                    warn!("Failed to create webhook in {}/{}: {}", owner, repo, e.to_string());
+                    warn!(
+                        "Failed to create webhook in {}/{}: {}",
+                        owner,
+                        repo,
+                        e.to_string()
+                    );
                     "failed"
                 }
             } else {
-                warn!("Failed to create webhook in {}/{}: {}", owner, repo, e.to_string());
+                warn!(
+                    "Failed to create webhook in {}/{}: {}",
+                    owner,
+                    repo,
+                    e.to_string()
+                );
                 "failed"
             }
         }
     };
 
-    Ok((StatusCode::OK, axum::Json(serde_json::json!({
-        "status": "success",
-        "score_created": score_created,
-        "webhook_status": webhook_status,
-    }))))
+    Ok((
+        StatusCode::OK,
+        axum::Json(serde_json::json!({
+            "status": "success",
+            "score_created": score_created,
+            "webhook_status": webhook_status,
+        })),
+    ))
 }
 
 async fn offboard_handler(
@@ -900,37 +1155,65 @@ async fn offboard_handler(
     let auth_header = headers
         .get("Authorization")
         .and_then(|h| h.to_str().ok())
-        .ok_or_else(|| (StatusCode::UNAUTHORIZED, "Missing Authorization header".to_string()))?;
+        .ok_or_else(|| {
+            (
+                StatusCode::UNAUTHORIZED,
+                "Missing Authorization header".to_string(),
+            )
+        })?;
 
-    let _token = auth_header
-        .strip_prefix("Bearer ")
-        .ok_or_else(|| (StatusCode::BAD_REQUEST, "Invalid Authorization token format".to_string()))?;
+    let _token = auth_header.strip_prefix("Bearer ").ok_or_else(|| {
+        (
+            StatusCode::BAD_REQUEST,
+            "Invalid Authorization token format".to_string(),
+        )
+    })?;
 
     let parts: Vec<&str> = payload.repo_full_name.split('/').collect();
     if parts.len() != 2 {
-        return Err((StatusCode::BAD_REQUEST, "Invalid repo_full_name format".to_string()));
+        return Err((
+            StatusCode::BAD_REQUEST,
+            "Invalid repo_full_name format".to_string(),
+        ));
     }
     let owner = parts[0];
     let repo = parts[1];
 
-    let app_id_str = std::env::var("GITHUB_APP_ID")
-        .map_err(|_| (StatusCode::INTERNAL_SERVER_ERROR, "GITHUB_APP_ID not set".to_string()))?;
-    let app_id = app_id_str.parse::<u64>()
-        .map_err(|_| (StatusCode::INTERNAL_SERVER_ERROR, "GITHUB_APP_ID is not a valid number".to_string()))?;
-    let private_key_pem = std::env::var("GITHUB_PRIVATE_KEY")
-        .map_err(|_| (StatusCode::INTERNAL_SERVER_ERROR, "GITHUB_PRIVATE_KEY not set".to_string()))?;
+    let app_id_str = std::env::var("GITHUB_APP_ID").map_err(|_| {
+        (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "GITHUB_APP_ID not set".to_string(),
+        )
+    })?;
+    let app_id = app_id_str.parse::<u64>().map_err(|_| {
+        (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "GITHUB_APP_ID is not a valid number".to_string(),
+        )
+    })?;
+    let private_key_pem = std::env::var("GITHUB_PRIVATE_KEY").map_err(|_| {
+        (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "GITHUB_PRIVATE_KEY not set".to_string(),
+        )
+    })?;
     let private_key_pem = private_key_pem.trim_matches('"');
-    let key = jsonwebtoken::EncodingKey::from_rsa_pem(private_key_pem.as_bytes())
-        .map_err(|e| {
-            error!("Invalid private key: {}", e);
-            (StatusCode::INTERNAL_SERVER_ERROR, "Internal configuration error".to_string())
-        })?;
+    let key = jsonwebtoken::EncodingKey::from_rsa_pem(private_key_pem.as_bytes()).map_err(|e| {
+        error!("Invalid private key: {}", e);
+        (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Internal configuration error".to_string(),
+        )
+    })?;
     let app_client = octocrab::Octocrab::builder()
         .app(octocrab::models::AppId(app_id), key)
         .build()
         .map_err(|e| {
             error!("Failed to build app client: {}", e);
-            (StatusCode::INTERNAL_SERVER_ERROR, "Internal configuration error".to_string())
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Internal configuration error".to_string(),
+            )
         })?;
     let installation = match app_client
         .apps()
@@ -940,70 +1223,96 @@ async fn offboard_handler(
         Ok(inst) => inst,
         Err(e) => {
             error!("Failed to get repository installation: {}", e);
-            return Err((StatusCode::INTERNAL_SERVER_ERROR, "Failed to retrieve repository installation details".to_string()));
+            return Err((
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Failed to retrieve repository installation details".to_string(),
+            ));
         }
     };
-    let octo = app_client
-        .installation(installation.id)
-        .map_err(|e| {
-            error!("Failed to build installation client: {}", e);
-            (StatusCode::INTERNAL_SERVER_ERROR, "Internal configuration error".to_string())
-        })?;
+    let octo = app_client.installation(installation.id).map_err(|e| {
+        error!("Failed to build installation client: {}", e);
+        (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Internal configuration error".to_string(),
+        )
+    })?;
 
     let webhook_url = format!("{}/webhook", state.base_url);
     let hooks_url = format!("/repos/{}/{}/hooks", owner, repo);
-    if let Ok(hooks) = octo.get::<Vec<serde_json::Value>, _, _>(&hooks_url, None::<&()>).await {
+    if let Ok(hooks) = octo
+        .get::<Vec<serde_json::Value>, _, _>(&hooks_url, None::<&()>)
+        .await
+    {
         for hook in hooks {
-            if let Some(config) = hook.get("config") {
-                if let Some(url) = config.get("url").and_then(|u| u.as_str()) {
-                    if url == webhook_url {
-                        if let Some(hook_id) = hook.get("id").and_then(|id| id.as_u64()) {
-                            let delete_url = format!("/repos/{}/{}/hooks/{}", owner, repo, hook_id);
-                            let _: Result<serde_json::Value, _> = octo.delete(&delete_url, None::<&()>).await;
-                            info!("Deleted webhook {} in {}/{}", hook_id, owner, repo);
-                        }
-                    }
-                }
+            if let Some(config) = hook.get("config")
+                && let Some(url) = config.get("url").and_then(|u| u.as_str())
+                && url == webhook_url
+                && let Some(hook_id) = hook.get("id").and_then(|id| id.as_u64())
+            {
+                let delete_url = format!("/repos/{}/{}/hooks/{}", owner, repo, hook_id);
+                let _: Result<serde_json::Value, _> = octo.delete(&delete_url, None::<&()>).await;
+                info!("Deleted webhook {} in {}/{}", hook_id, owner, repo);
             }
         }
     }
 
     let content_path = "SCORE.md";
-    if let Ok(content_items) = octo.repos(owner, repo).get_content().path(content_path).send().await {
-        if let Some(file_content) = content_items.items.first() {
-            let delete_res = octo
-                .repos(owner, repo)
-                .delete_file(content_path, "chore: remove repogee SCORE.md", file_content.sha.clone())
-                .send()
-                .await;
-            if let Err(e) = delete_res {
-                warn!("Failed to delete SCORE.md in {}/{}: {}", owner, repo, e);
-            } else {
-                info!("Deleted SCORE.md in {}/{}", owner, repo);
-            }
+    if let Ok(content_items) = octo
+        .repos(owner, repo)
+        .get_content()
+        .path(content_path)
+        .send()
+        .await
+        && let Some(file_content) = content_items.items.first()
+    {
+        let delete_res = octo
+            .repos(owner, repo)
+            .delete_file(
+                content_path,
+                "chore: remove repogee SCORE.md",
+                file_content.sha.clone(),
+            )
+            .send()
+            .await;
+        if let Err(e) = delete_res {
+            warn!("Failed to delete SCORE.md in {}/{}: {}", owner, repo, e);
+        } else {
+            info!("Deleted SCORE.md in {}/{}", owner, repo);
         }
     }
 
     let workflow_path = ".github/workflows/repogee.yml";
-    if let Ok(content_items) = octo.repos(owner, repo).get_content().path(workflow_path).send().await {
-        if let Some(file_content) = content_items.items.first() {
-            let delete_res = octo
-                .repos(owner, repo)
-                .delete_file(workflow_path, "chore: remove repogee workflow", file_content.sha.clone())
-                .send()
-                .await;
-            if let Err(e) = delete_res {
-                warn!("Failed to delete repogee.yml in {}/{}: {}", owner, repo, e);
-            } else {
-                info!("Deleted repogee.yml in {}/{}", owner, repo);
-            }
+    if let Ok(content_items) = octo
+        .repos(owner, repo)
+        .get_content()
+        .path(workflow_path)
+        .send()
+        .await
+        && let Some(file_content) = content_items.items.first()
+    {
+        let delete_res = octo
+            .repos(owner, repo)
+            .delete_file(
+                workflow_path,
+                "chore: remove repogee workflow",
+                file_content.sha.clone(),
+            )
+            .send()
+            .await;
+        if let Err(e) = delete_res {
+            warn!("Failed to delete repogee.yml in {}/{}: {}", owner, repo, e);
+        } else {
+            info!("Deleted repogee.yml in {}/{}", owner, repo);
         }
     }
 
-    Ok((StatusCode::OK, axum::Json(serde_json::json!({
-        "status": "success",
-        "message": "Repository disconnected successfully"
-    }))))
+    Ok((
+        StatusCode::OK,
+        axum::Json(serde_json::json!({
+            "status": "success",
+            "message": "Repository disconnected successfully"
+        })),
+    ))
 }
 
 async fn health_check() -> &'static str {
@@ -1046,7 +1355,10 @@ async fn handle_webhook(
         .and_then(|h| h.to_str().ok())
         .ok_or_else(|| {
             warn!("Missing X-GitHub-Event header");
-            (StatusCode::BAD_REQUEST, "Missing X-GitHub-Event header".to_string())
+            (
+                StatusCode::BAD_REQUEST,
+                "Missing X-GitHub-Event header".to_string(),
+            )
         })?;
 
     info!("Received X-GitHub-Event: {}", event_name);
@@ -1173,15 +1485,18 @@ async fn handle_webhook(
             }
         }
         "pull_request_review_comment" => {
-            let event: PullRequestReviewCommentEvent = serde_json::from_slice(&bytes).map_err(|e| {
-                error!("Failed to parse PullRequestReviewCommentEvent: {:?}", e);
-                (StatusCode::BAD_REQUEST, format!("Invalid payload: {}", e))
-            })?;
+            let event: PullRequestReviewCommentEvent =
+                serde_json::from_slice(&bytes).map_err(|e| {
+                    error!("Failed to parse PullRequestReviewCommentEvent: {:?}", e);
+                    (StatusCode::BAD_REQUEST, format!("Invalid payload: {}", e))
+                })?;
             if let Some(ref inst) = event.installation {
                 let inst_id = inst.id;
                 let state_clone = state.clone();
                 tokio::spawn(async move {
-                    if let Err(e) = process_pr_review_comment_event(state_clone, event, inst_id).await {
+                    if let Err(e) =
+                        process_pr_review_comment_event(state_clone, event, inst_id).await
+                    {
                         error!("Error processing PullRequestReviewCommentEvent: {:?}", e);
                     }
                 });
@@ -1196,7 +1511,8 @@ async fn handle_webhook(
                 let inst_id = inst.id;
                 let state_clone = state.clone();
                 tokio::spawn(async move {
-                    if let Err(e) = process_commit_comment_event(state_clone, event, inst_id).await {
+                    if let Err(e) = process_commit_comment_event(state_clone, event, inst_id).await
+                    {
                         error!("Error processing CommitCommentEvent: {:?}", e);
                     }
                 });
@@ -1226,7 +1542,9 @@ async fn handle_webhook(
                 let inst_id = inst.id;
                 let state_clone = state.clone();
                 tokio::spawn(async move {
-                    if let Err(e) = process_discussion_comment_event(state_clone, event, inst_id).await {
+                    if let Err(e) =
+                        process_discussion_comment_event(state_clone, event, inst_id).await
+                    {
                         error!("Error processing DiscussionCommentEvent: {:?}", e);
                     }
                 });
@@ -1234,11 +1552,54 @@ async fn handle_webhook(
         }
         _ => {
             info!("Received unsupported GitHub event: {}", event_name);
-            return Ok((StatusCode::ACCEPTED, "Event received but unsupported".to_string()));
+            return Ok((
+                StatusCode::ACCEPTED,
+                "Event received but unsupported".to_string(),
+            ));
         }
     }
 
-    Ok((StatusCode::ACCEPTED, "Webhook event accepted for background processing".to_string()))
+    Ok((
+        StatusCode::ACCEPTED,
+        "Webhook event accepted for background processing".to_string(),
+    ))
+}
+
+async fn maybe_post_level_up_comment(
+    client: &octocrab::Octocrab,
+    cfg: &config::RepogeeConfig,
+    owner: &str,
+    repo: &str,
+    issue_number: u64,
+    username: &str,
+    update: Option<github::state::StatUpdateResult>,
+) {
+    if !cfg.level_up_comments {
+        return;
+    }
+    let Some(res) = update else {
+        return;
+    };
+    if !res.leveled_up() {
+        return;
+    }
+    let body = config::format_level_up_comment(
+        username,
+        res.old_level,
+        res.new_level,
+        res.total_xp,
+        &res.class_label(),
+    );
+    if let Err(e) = client
+        .issues(owner, repo)
+        .create_comment(issue_number, body)
+        .await
+    {
+        warn!(
+            "Failed to post level-up comment on {}/{} #{}: {:?}",
+            owner, repo, issue_number, e
+        );
+    }
 }
 
 async fn process_pull_request_event(
@@ -1248,35 +1609,55 @@ async fn process_pull_request_event(
 ) -> Result<(), anyhow::Error> {
     let action = &event.action;
     let is_merged = event.pull_request.merged.unwrap_or(false);
-    let username = &event.pull_request.user.login;
+    let username = resolve_pr_actor(&event);
     let owner = &event.repository.owner.login;
     let repo = &event.repository.name;
 
-    if action != "opened" && action != "assigned" && action != "review_requested" && !(action == "closed" && is_merged) {
+    if action != "opened"
+        && action != "assigned"
+        && action != "review_requested"
+        && !(action == "closed" && is_merged)
+    {
         info!("PR action '{}' is not tracked for XP, ignoring", action);
+        return Ok(());
+    }
+
+    let client = github::client::get_installation_client(&state.app_client, inst_id).await?;
+    let cfg = config::fetch_repo_config(&client, owner, repo).await;
+    if !cfg.should_run_in_mode(config::TrackingMode::App) || cfg.should_ignore_actor(&username) {
         return Ok(());
     }
 
     info!("Processing PR action '{}' for user @{}", action, username);
 
-    let client = github::client::get_installation_client(&state.app_client, inst_id).await?;
-
     let mut changed_files = Vec::new();
     let mut dominant_class = None;
     if action == "closed" && is_merged {
         info!("Fetching file diffs for PR #{}", event.pull_request.number);
-        match client.pulls(owner, repo).list_files(event.pull_request.number).await {
+        match client
+            .pulls(owner, repo)
+            .list_files(event.pull_request.number)
+            .await
+        {
             Ok(page) => {
-                let file_names: Vec<String> = page.items.iter().map(|f| f.filename.clone()).collect();
+                let file_names: Vec<String> =
+                    page.items.iter().map(|f| f.filename.clone()).collect();
                 dominant_class = engine::classes::classify_dominant_class(&file_names);
-                
-                changed_files = page.items.into_iter().map(|f| types::ChangedFile {
-                    filename: f.filename,
-                    status: format!("{:?}", f.status),
-                }).collect();
+
+                changed_files = page
+                    .items
+                    .into_iter()
+                    .map(|f| types::ChangedFile {
+                        filename: f.filename,
+                        status: format!("{:?}", f.status).to_ascii_lowercase(),
+                    })
+                    .collect();
             }
             Err(e) => {
-                warn!("Failed to list files for PR #{}: {:?}", event.pull_request.number, e);
+                warn!(
+                    "Failed to list files for PR #{}: {:?}",
+                    event.pull_request.number, e
+                );
             }
         }
     }
@@ -1284,30 +1665,53 @@ async fn process_pull_request_event(
     let pr_body = event.pull_request.body.as_deref().unwrap_or("");
     let pr_title = event.pull_request.title.as_deref().unwrap_or("");
 
-    github::state::update_leaderboard_with_retry(&client, owner, repo, username, |stats| {
-        let streak = if action == "closed" && is_merged {
-            let last_active = stats.iter()
-                .find(|u| u.username.eq_ignore_ascii_case(username))
-                .and_then(|u| u.last_active);
-            let tier = engine::calculator::calculate_streak_tier(last_active);
-            if tier != engine::calculator::StreakTier::None {
-                info!("Streak bonus active for @{}! (Tier: {:?})", username, tier);
-            }
-            tier
-        } else {
-            engine::calculator::StreakTier::None
-        };
+    let update = github::state::update_leaderboard_with_retry_at(
+        &client,
+        owner,
+        repo,
+        &cfg.score_path,
+        &username,
+        |stats| {
+            let streak = if action == "closed" && is_merged {
+                let last_active = stats
+                    .iter()
+                    .find(|u| u.username.eq_ignore_ascii_case(&username))
+                    .and_then(|u| u.last_active);
+                let tier = engine::calculator::calculate_streak_tier(last_active);
+                if tier != engine::calculator::StreakTier::None {
+                    info!("Streak bonus active for @{}! (Tier: {:?})", username, tier);
+                }
+                tier
+            } else {
+                engine::calculator::StreakTier::None
+            };
 
-        let xp_to_add = engine::calculator::calculate_pr_xp(
-            &event,
-            &changed_files,
-            pr_body,
-            pr_title,
-            streak,
-        );
-        
-        (xp_to_add, dominant_class.clone())
-    }).await?;
+            let xp_to_add = engine::calculator::calculate_pr_xp_with_config(
+                &event,
+                &changed_files,
+                pr_body,
+                pr_title,
+                streak,
+                &cfg,
+            );
+
+            (xp_to_add, dominant_class.clone())
+        },
+    )
+    .await?;
+
+    if action == "closed" && is_merged {
+        maybe_post_level_up_comment(
+            &client,
+            &cfg,
+            owner,
+            repo,
+            event.pull_request.number,
+            &username,
+            update,
+        )
+        .await;
+    }
 
     Ok(())
 }
@@ -1318,28 +1722,62 @@ async fn process_issues_event(
     inst_id: u64,
 ) -> Result<(), anyhow::Error> {
     let action = &event.action;
-    let username = &event.sender.login;
+    let username = resolve_issue_actor(&event);
     let owner = &event.repository.owner.login;
     let repo = &event.repository.name;
     let is_completed = event.issue.state_reason.as_deref() == Some("completed");
 
     if action != "opened" && action != "assigned" && !(action == "closed" && is_completed) {
-        info!("Issue action '{}' (completed={}) not tracked for XP, ignoring", action, is_completed);
+        info!(
+            "Issue action '{}' (completed={}) not tracked for XP, ignoring",
+            action, is_completed
+        );
         return Ok(());
     }
 
-    info!("Processing Issue action '{}' for user @{}", action, username);
-
     let client = github::client::get_installation_client(&state.app_client, inst_id).await?;
+    let cfg = config::fetch_repo_config(&client, owner, repo).await;
+    if !cfg.should_run_in_mode(config::TrackingMode::App) || cfg.should_ignore_actor(&username) {
+        return Ok(());
+    }
 
-    github::state::update_leaderboard_with_retry(&client, owner, repo, username, |stats| {
-        let last_active = stats.iter()
-            .find(|u| u.username.eq_ignore_ascii_case(username))
-            .and_then(|u| u.last_active);
-        let streak = engine::calculator::calculate_streak_tier(last_active);
-        let xp_to_add = engine::calculator::calculate_issue_xp(&event, streak);
-        (xp_to_add, None)
-    }).await?;
+    info!(
+        "Processing Issue action '{}' for user @{}",
+        action, username
+    );
+
+    let update = github::state::update_leaderboard_with_retry_at(
+        &client,
+        owner,
+        repo,
+        &cfg.score_path,
+        &username,
+        |stats| {
+            let last_active = stats
+                .iter()
+                .find(|u| u.username.eq_ignore_ascii_case(&username))
+                .and_then(|u| u.last_active);
+            let streak = engine::calculator::calculate_streak_tier(last_active);
+            let xp_to_add =
+                engine::calculator::calculate_issue_xp_with_config(&event, streak, &cfg);
+            (xp_to_add, None)
+        },
+    )
+    .await?;
+
+    if action == "closed" && is_completed {
+        maybe_post_level_up_comment(
+            &client,
+            &cfg,
+            owner,
+            repo,
+            event.issue.number,
+            &username,
+            update,
+        )
+        .await;
+    }
+
     Ok(())
 }
 
@@ -1356,18 +1794,35 @@ async fn process_issue_comment_event(
     let owner = &event.repository.owner.login;
     let repo = &event.repository.name;
 
-    info!("Processing Issue Comment action 'created' for user @{}", username);
-
     let client = github::client::get_installation_client(&state.app_client, inst_id).await?;
+    let cfg = config::fetch_repo_config(&client, owner, repo).await;
+    if !cfg.should_run_in_mode(config::TrackingMode::App) || cfg.should_ignore_actor(username) {
+        return Ok(());
+    }
 
-    github::state::update_leaderboard_with_retry(&client, owner, repo, username, |stats| {
-        let last_active = stats.iter()
-            .find(|u| u.username.eq_ignore_ascii_case(username))
-            .and_then(|u| u.last_active);
-        let streak = engine::calculator::calculate_streak_tier(last_active);
-        let xp_to_add = engine::calculator::calculate_comment_xp(&event, streak);
-        (xp_to_add, None)
-    }).await?;
+    info!(
+        "Processing Issue Comment action 'created' for user @{}",
+        username
+    );
+
+    github::state::update_leaderboard_with_retry_at(
+        &client,
+        owner,
+        repo,
+        &cfg.score_path,
+        username,
+        |stats| {
+            let last_active = stats
+                .iter()
+                .find(|u| u.username.eq_ignore_ascii_case(username))
+                .and_then(|u| u.last_active);
+            let streak = engine::calculator::calculate_streak_tier(last_active);
+            let xp_to_add =
+                engine::calculator::calculate_comment_xp_with_config(&event, streak, &cfg);
+            (xp_to_add, None)
+        },
+    )
+    .await?;
     Ok(())
 }
 
@@ -1384,18 +1839,32 @@ async fn process_pr_review_event(
     let owner = &event.repository.owner.login;
     let repo = &event.repository.name;
 
+    let client = github::client::get_installation_client(&state.app_client, inst_id).await?;
+    let cfg = config::fetch_repo_config(&client, owner, repo).await;
+    if !cfg.should_run_in_mode(config::TrackingMode::App) || cfg.should_ignore_actor(username) {
+        return Ok(());
+    }
+
     info!("Processing PR Review submission for user @{}", username);
 
-    let client = github::client::get_installation_client(&state.app_client, inst_id).await?;
-
-    github::state::update_leaderboard_with_retry(&client, owner, repo, username, |stats| {
-        let last_active = stats.iter()
-            .find(|u| u.username.eq_ignore_ascii_case(username))
-            .and_then(|u| u.last_active);
-        let streak = engine::calculator::calculate_streak_tier(last_active);
-        let xp_to_add = engine::calculator::calculate_review_xp(&event, streak);
-        (xp_to_add, None)
-    }).await?;
+    github::state::update_leaderboard_with_retry_at(
+        &client,
+        owner,
+        repo,
+        &cfg.score_path,
+        username,
+        |stats| {
+            let last_active = stats
+                .iter()
+                .find(|u| u.username.eq_ignore_ascii_case(username))
+                .and_then(|u| u.last_active);
+            let streak = engine::calculator::calculate_streak_tier(last_active);
+            let xp_to_add =
+                engine::calculator::calculate_review_xp_with_config(&event, streak, &cfg);
+            (xp_to_add, None)
+        },
+    )
+    .await?;
     Ok(())
 }
 
@@ -1425,21 +1894,34 @@ async fn process_push_event(
         return Ok(());
     }
 
+    let client = github::client::get_installation_client(&state.app_client, inst_id).await?;
+    let cfg = config::fetch_repo_config(&client, owner, repo).await;
+    if !cfg.should_run_in_mode(config::TrackingMode::App) || cfg.should_ignore_actor(username) {
+        return Ok(());
+    }
+
     let files_list: Vec<String> = touched_files.into_iter().collect();
     let dominant_class = engine::classes::classify_dominant_class(&files_list);
-    let xp_to_add = engine::calculator::calculate_push_xp(&event);
+    let xp_to_add = engine::calculator::calculate_push_xp_with_config(&event, &cfg);
 
     if xp_to_add == 0 && dominant_class.is_none() {
         return Ok(());
     }
 
-    info!("Processing push event for @{}. Dominant class based on pushed files: {:?}", username, dominant_class);
+    info!(
+        "Processing push event for @{}. Dominant class based on pushed files: {:?}",
+        username, dominant_class
+    );
 
-    let client = github::client::get_installation_client(&state.app_client, inst_id).await?;
-
-    github::state::update_leaderboard_with_retry(&client, owner, repo, username, |_stats| {
-        (xp_to_add, dominant_class.clone())
-    }).await?;
+    github::state::update_leaderboard_with_retry_at(
+        &client,
+        owner,
+        repo,
+        &cfg.score_path,
+        username,
+        |_stats| (xp_to_add, dominant_class.clone()),
+    )
+    .await?;
 
     Ok(())
 }
@@ -1456,12 +1938,24 @@ async fn process_release_event(
     let username = &event.sender.login;
     let owner = &event.repository.owner.login;
     let repo = &event.repository.name;
-    info!("Processing Release published event for @{}", username);
     let client = github::client::get_installation_client(&state.app_client, inst_id).await?;
-    github::state::update_leaderboard_with_retry(&client, owner, repo, username, |_stats| {
-        let xp_to_add = engine::calculator::calculate_release_xp(action);
-        (xp_to_add, None)
-    }).await?;
+    let cfg = config::fetch_repo_config(&client, owner, repo).await;
+    if !cfg.should_run_in_mode(config::TrackingMode::App) || cfg.should_ignore_actor(username) {
+        return Ok(());
+    }
+    info!("Processing Release published event for @{}", username);
+    github::state::update_leaderboard_with_retry_at(
+        &client,
+        owner,
+        repo,
+        &cfg.score_path,
+        username,
+        |_stats| {
+            let xp_to_add = engine::calculator::calculate_release_xp_with_config(action, &cfg);
+            (xp_to_add, None)
+        },
+    )
+    .await?;
     Ok(())
 }
 
@@ -1473,12 +1967,25 @@ async fn process_gollum_event(
     let username = &event.sender.login;
     let owner = &event.repository.owner.login;
     let repo = &event.repository.name;
-    info!("Processing Gollum wiki event for @{}", username);
     let client = github::client::get_installation_client(&state.app_client, inst_id).await?;
-    github::state::update_leaderboard_with_retry(&client, owner, repo, username, |_stats| {
-        let xp_to_add = engine::calculator::calculate_wiki_xp() * event.pages.len() as u32;
-        (xp_to_add, None)
-    }).await?;
+    let cfg = config::fetch_repo_config(&client, owner, repo).await;
+    if !cfg.should_run_in_mode(config::TrackingMode::App) || cfg.should_ignore_actor(username) {
+        return Ok(());
+    }
+    info!("Processing Gollum wiki event for @{}", username);
+    github::state::update_leaderboard_with_retry_at(
+        &client,
+        owner,
+        repo,
+        &cfg.score_path,
+        username,
+        |_stats| {
+            let xp_to_add =
+                engine::calculator::calculate_wiki_xp_with_config(&cfg) * event.pages.len() as u32;
+            (xp_to_add, None)
+        },
+    )
+    .await?;
     Ok(())
 }
 
@@ -1494,12 +2001,27 @@ async fn process_pr_review_comment_event(
     let username = &event.sender.login;
     let owner = &event.repository.owner.login;
     let repo = &event.repository.name;
-    info!("Processing PR review comment created event for @{}", username);
     let client = github::client::get_installation_client(&state.app_client, inst_id).await?;
-    github::state::update_leaderboard_with_retry(&client, owner, repo, username, |_stats| {
-        let xp_to_add = engine::calculator::calculate_inline_comment_xp(action);
-        (xp_to_add, None)
-    }).await?;
+    let cfg = config::fetch_repo_config(&client, owner, repo).await;
+    if !cfg.should_run_in_mode(config::TrackingMode::App) || cfg.should_ignore_actor(username) {
+        return Ok(());
+    }
+    info!(
+        "Processing PR review comment created event for @{}",
+        username
+    );
+    github::state::update_leaderboard_with_retry_at(
+        &client,
+        owner,
+        repo,
+        &cfg.score_path,
+        username,
+        |_stats| {
+            let xp_to_add = engine::calculator::calculate_inline_comment_xp(action);
+            (xp_to_add, None)
+        },
+    )
+    .await?;
     Ok(())
 }
 
@@ -1515,12 +2037,24 @@ async fn process_commit_comment_event(
     let username = &event.sender.login;
     let owner = &event.repository.owner.login;
     let repo = &event.repository.name;
-    info!("Processing Commit comment created event for @{}", username);
     let client = github::client::get_installation_client(&state.app_client, inst_id).await?;
-    github::state::update_leaderboard_with_retry(&client, owner, repo, username, |_stats| {
-        let xp_to_add = engine::calculator::calculate_commit_comment_xp(action);
-        (xp_to_add, None)
-    }).await?;
+    let cfg = config::fetch_repo_config(&client, owner, repo).await;
+    if !cfg.should_run_in_mode(config::TrackingMode::App) || cfg.should_ignore_actor(username) {
+        return Ok(());
+    }
+    info!("Processing Commit comment created event for @{}", username);
+    github::state::update_leaderboard_with_retry_at(
+        &client,
+        owner,
+        repo,
+        &cfg.score_path,
+        username,
+        |_stats| {
+            let xp_to_add = engine::calculator::calculate_commit_comment_xp(action);
+            (xp_to_add, None)
+        },
+    )
+    .await?;
     Ok(())
 }
 
@@ -1536,12 +2070,27 @@ async fn process_discussion_event(
     let username = &event.sender.login;
     let owner = &event.repository.owner.login;
     let repo = &event.repository.name;
-    info!("Processing Discussion action '{}' event for @{}", action, username);
     let client = github::client::get_installation_client(&state.app_client, inst_id).await?;
-    github::state::update_leaderboard_with_retry(&client, owner, repo, username, |_stats| {
-        let xp_to_add = engine::calculator::calculate_discussion_xp(action);
-        (xp_to_add, None)
-    }).await?;
+    let cfg = config::fetch_repo_config(&client, owner, repo).await;
+    if !cfg.should_run_in_mode(config::TrackingMode::App) || cfg.should_ignore_actor(username) {
+        return Ok(());
+    }
+    info!(
+        "Processing Discussion action '{}' event for @{}",
+        action, username
+    );
+    github::state::update_leaderboard_with_retry_at(
+        &client,
+        owner,
+        repo,
+        &cfg.score_path,
+        username,
+        |_stats| {
+            let xp_to_add = engine::calculator::calculate_discussion_xp(action);
+            (xp_to_add, None)
+        },
+    )
+    .await?;
     Ok(())
 }
 
@@ -1557,12 +2106,27 @@ async fn process_discussion_comment_event(
     let username = &event.sender.login;
     let owner = &event.repository.owner.login;
     let repo = &event.repository.name;
-    info!("Processing Discussion comment created event for @{}", username);
     let client = github::client::get_installation_client(&state.app_client, inst_id).await?;
-    github::state::update_leaderboard_with_retry(&client, owner, repo, username, |_stats| {
-        let xp_to_add = engine::calculator::calculate_discussion_comment_xp(action);
-        (xp_to_add, None)
-    }).await?;
+    let cfg = config::fetch_repo_config(&client, owner, repo).await;
+    if !cfg.should_run_in_mode(config::TrackingMode::App) || cfg.should_ignore_actor(username) {
+        return Ok(());
+    }
+    info!(
+        "Processing Discussion comment created event for @{}",
+        username
+    );
+    github::state::update_leaderboard_with_retry_at(
+        &client,
+        owner,
+        repo,
+        &cfg.score_path,
+        username,
+        |_stats| {
+            let xp_to_add = engine::calculator::calculate_discussion_comment_xp(action);
+            (xp_to_add, None)
+        },
+    )
+    .await?;
     Ok(())
 }
 
@@ -1582,7 +2146,9 @@ async fn badge_handler(
     let stats = github::parser::parse_score_file(&score_content);
     let normalized = username.trim_start_matches('@');
 
-    let user = stats.iter().find(|u| u.username.eq_ignore_ascii_case(normalized));
+    let user = stats
+        .iter()
+        .find(|u| u.username.eq_ignore_ascii_case(normalized));
 
     let svg = match user {
         Some(u) => badge::generate_badge_svg(u.level, u.class.as_str()),
@@ -1596,4 +2162,92 @@ async fn badge_handler(
         ],
         svg,
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_git_name_status_with_spaces_and_renames() {
+        let raw = "A\tsrc/my new file.rs\nM\tREADME.md\nR100\told/path.ts\tnew/path with spaces.ts\nD\tremoved.txt\n";
+        let files = parse_git_name_status(raw);
+        assert_eq!(files.len(), 4);
+        assert_eq!(files[0].filename, "src/my new file.rs");
+        assert_eq!(files[0].status, "added");
+        assert_eq!(files[1].filename, "README.md");
+        assert_eq!(files[1].status, "modified");
+        assert_eq!(files[2].filename, "new/path with spaces.ts");
+        assert_eq!(files[2].status, "modified");
+        assert_eq!(files[3].filename, "removed.txt");
+        assert_eq!(files[3].status, "deleted");
+    }
+
+    #[test]
+    fn resolves_pr_and_issue_actors_for_assignments_and_reviews() {
+        let author = types::User {
+            login: "author".to_string(),
+        };
+        let reviewer = types::User {
+            login: "reviewer".to_string(),
+        };
+        let assignee = types::User {
+            login: "assignee".to_string(),
+        };
+        let repo = types::Repository {
+            name: "repogee".to_string(),
+            owner: author.clone(),
+            full_name: "author/repogee".to_string(),
+        };
+        let pr = types::PullRequest {
+            number: 10,
+            title: None,
+            body: None,
+            merged: Some(false),
+            additions: None,
+            deletions: None,
+            user: author.clone(),
+            labels: vec![],
+            created_at: None,
+            merged_at: None,
+        };
+
+        let review_req_event = PullRequestEvent {
+            action: "review_requested".to_string(),
+            pull_request: pr.clone(),
+            repository: repo.clone(),
+            sender: author.clone(),
+            assignee: None,
+            requested_reviewer: Some(reviewer),
+            installation: None,
+        };
+        assert_eq!(resolve_pr_actor(&review_req_event), "reviewer");
+
+        let assigned_pr_event = PullRequestEvent {
+            action: "assigned".to_string(),
+            pull_request: pr,
+            repository: repo.clone(),
+            sender: author.clone(),
+            assignee: Some(assignee.clone()),
+            requested_reviewer: None,
+            installation: None,
+        };
+        assert_eq!(resolve_pr_actor(&assigned_pr_event), "assignee");
+
+        let issue_event = IssuesEvent {
+            action: "assigned".to_string(),
+            issue: types::Issue {
+                number: 1,
+                user: author.clone(),
+                labels: vec![],
+                state_reason: None,
+                body: None,
+            },
+            repository: repo,
+            sender: author,
+            assignee: Some(assignee),
+            installation: None,
+        };
+        assert_eq!(resolve_issue_actor(&issue_event), "assignee");
+    }
 }
