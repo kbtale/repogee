@@ -1,5 +1,8 @@
 use crate::engine::constants::*;
-use crate::types::{ChangedFile, IssueCommentEvent, IssuesEvent, PullRequestEvent, PullRequestReviewEvent, PushEvent};
+use crate::types::{
+    ChangedFile, IssueCommentEvent, IssuesEvent, PullRequestEvent, PullRequestReviewEvent,
+    PushEvent,
+};
 use chrono::{DateTime, Utc};
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -127,7 +130,9 @@ pub fn calculate_pr_xp(
         }
 
         let has_source = changed_files.iter().any(|f| is_source_file(&f.filename));
-        let has_doc = changed_files.iter().any(|f| is_doc_config_file(&f.filename));
+        let has_doc = changed_files
+            .iter()
+            .any(|f| is_doc_config_file(&f.filename));
         if has_source && has_doc {
             base_xp += BONUS_PROTOCOL;
         }
@@ -137,9 +142,12 @@ pub fn calculate_pr_xp(
             base_xp += BONUS_ARCHITECT;
         }
 
-        let lower_title = pr_title.to_lowercase();
-        let lower_body = pr_body.to_lowercase();
-        if lower_title.contains("conflict") || lower_body.contains("conflict") || lower_title.contains("merge branch") {
+        let lower_title = crate::engine::utils::clean_title(pr_title);
+        let lower_body = crate::engine::utils::clean_title(pr_body);
+        if lower_title.contains("conflict")
+            || lower_body.contains("conflict")
+            || lower_title.contains("merge branch")
+        {
             base_xp += XP_RESOLVE_MERGE_CONFLICT;
         }
 
@@ -151,7 +159,8 @@ pub fn calculate_pr_xp(
             base_xp += XP_LINK_ISSUE_TO_PR;
         }
 
-        let refactor_wizard = changed_files.len() > 5 && !changed_files.iter().any(|f| f.status == "added");
+        let refactor_wizard =
+            changed_files.len() > 5 && !changed_files.iter().any(|f| f.status == "added");
         if refactor_wizard {
             base_xp += BONUS_REFACTORING_WIZARD;
         }
@@ -164,14 +173,23 @@ pub fn calculate_pr_xp(
             base_xp += BONUS_COLOSSAL_CONTRIBUTION;
         }
 
-        let doc_evangelist = changed_files.iter().all(|f| is_doc_config_file(&f.filename)) && !changed_files.is_empty();
+        let doc_evangelist = changed_files
+            .iter()
+            .all(|f| is_doc_config_file(&f.filename))
+            && !changed_files.is_empty();
         if doc_evangelist {
             base_xp += BONUS_DOC_EVANGELIST;
         }
 
-        let quick_merger = match (&event.pull_request.created_at, &event.pull_request.merged_at) {
+        let quick_merger = match (
+            &event.pull_request.created_at,
+            &event.pull_request.merged_at,
+        ) {
             (Some(c), Some(m)) => {
-                if let (Ok(c_dt), Ok(m_dt)) = (chrono::DateTime::parse_from_rfc3339(c), chrono::DateTime::parse_from_rfc3339(m)) {
+                if let (Ok(c_dt), Ok(m_dt)) = (
+                    chrono::DateTime::parse_from_rfc3339(c),
+                    chrono::DateTime::parse_from_rfc3339(m),
+                ) {
                     (m_dt - c_dt).num_hours() < 2
                 } else {
                     false
@@ -301,7 +319,10 @@ pub fn calculate_push_xp(event: &PushEvent) -> u32 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::types::{User, Repository, PullRequest, PullRequestEvent, IssuesEvent, Issue, PushEvent, PushCommit, CommitAuthor};
+    use crate::types::{
+        CommitAuthor, Issue, IssuesEvent, PullRequest, PullRequestEvent, PushCommit, PushEvent,
+        Repository, User,
+    };
 
     mod calculate_level {
         use super::*;
@@ -327,7 +348,9 @@ mod tests {
 
         #[test]
         fn returns_zero_for_non_main_branch_single_commit() {
-            let user = User { login: "user1".to_string() };
+            let user = User {
+                login: "user1".to_string(),
+            };
             let repo = Repository {
                 name: "repo1".to_string(),
                 owner: user.clone(),
@@ -357,7 +380,9 @@ mod tests {
 
         #[test]
         fn adds_direct_commit_bonus_when_pushed_to_main() {
-            let user = User { login: "user1".to_string() };
+            let user = User {
+                login: "user1".to_string(),
+            };
             let repo = Repository {
                 name: "repo1".to_string(),
                 owner: user.clone(),
@@ -387,23 +412,27 @@ mod tests {
 
         #[test]
         fn adds_batch_commit_bonus_when_five_commits_pushed() {
-            let user = User { login: "user1".to_string() };
+            let user = User {
+                login: "user1".to_string(),
+            };
             let repo = Repository {
                 name: "repo1".to_string(),
                 owner: user.clone(),
                 full_name: "user1/repo1".to_string(),
             };
-            let commits = (0..5).map(|i| PushCommit {
-                id: i.to_string(),
-                message: "feat: something".to_string(),
-                author: CommitAuthor {
-                    name: "User One".to_string(),
-                    username: Some("user1".to_string()),
-                },
-                added: vec![],
-                removed: vec![],
-                modified: vec![],
-            }).collect();
+            let commits = (0..5)
+                .map(|i| PushCommit {
+                    id: i.to_string(),
+                    message: "feat: something".to_string(),
+                    author: CommitAuthor {
+                        name: "User One".to_string(),
+                        username: Some("user1".to_string()),
+                    },
+                    added: vec![],
+                    removed: vec![],
+                    modified: vec![],
+                })
+                .collect();
             let event = PushEvent {
                 ref_field: "refs/heads/feature".to_string(),
                 forced: false,
@@ -421,7 +450,9 @@ mod tests {
 
         #[test]
         fn returns_zero_for_unsupported_action() {
-            let user = User { login: "user1".to_string() };
+            let user = User {
+                login: "user1".to_string(),
+            };
             let repo = Repository {
                 name: "repo1".to_string(),
                 owner: user.clone(),
@@ -441,12 +472,14 @@ mod tests {
                 sender: user,
                 installation: None,
             };
-            assert_eq!(calculate_issue_xp(&event), 0);
+            assert_eq!(calculate_issue_xp(&event, StreakTier::None), 0);
         }
 
         #[test]
         fn returns_standard_ten_points_for_short_opened_issue() {
-            let user = User { login: "user1".to_string() };
+            let user = User {
+                login: "user1".to_string(),
+            };
             let repo = Repository {
                 name: "repo1".to_string(),
                 owner: user.clone(),
@@ -466,12 +499,14 @@ mod tests {
                 sender: user,
                 installation: None,
             };
-            assert_eq!(calculate_issue_xp(&event), 10);
+            assert_eq!(calculate_issue_xp(&event, StreakTier::None), 10);
         }
 
         #[test]
         fn returns_additional_points_for_detailed_opened_issue() {
-            let user = User { login: "user1".to_string() };
+            let user = User {
+                login: "user1".to_string(),
+            };
             let repo = Repository {
                 name: "repo1".to_string(),
                 owner: user.clone(),
@@ -491,7 +526,10 @@ mod tests {
                 sender: user,
                 installation: None,
             };
-            assert_eq!(calculate_issue_xp(&event), XP_OPEN_DETAILED_ISSUE);
+            assert_eq!(
+                calculate_issue_xp(&event, StreakTier::None),
+                XP_OPEN_DETAILED_ISSUE
+            );
         }
     }
 
@@ -500,7 +538,9 @@ mod tests {
 
         #[test]
         fn returns_basic_xp_for_opened_pr() {
-            let user = User { login: "user1".to_string() };
+            let user = User {
+                login: "user1".to_string(),
+            };
             let repo = Repository {
                 name: "repo1".to_string(),
                 owner: user.clone(),
@@ -526,12 +566,17 @@ mod tests {
                 installation: None,
             };
             let files = vec![];
-            assert_eq!(calculate_pr_xp(&event, &files, "", "", false), XP_OPEN_PR);
+            assert_eq!(
+                calculate_pr_xp(&event, &files, "", "", StreakTier::None),
+                XP_OPEN_PR
+            );
         }
 
         #[test]
         fn applies_streak_multiplier_to_positive_pr_xp() {
-            let user = User { login: "user1".to_string() };
+            let user = User {
+                login: "user1".to_string(),
+            };
             let repo = Repository {
                 name: "repo1".to_string(),
                 owner: user.clone(),
@@ -558,8 +603,12 @@ mod tests {
             };
             let files = vec![];
             let expected_base = XP_OPEN_PR;
-            let expected_total = expected_base + ((expected_base as f64) * MULTIPLIER_STREAK).round() as u32;
-            assert_eq!(calculate_pr_xp(&event, &files, "", "", true), expected_total);
+            let expected_total = expected_base
+                + ((expected_base as f64) * StreakTier::Tier1.multiplier()).round() as u32;
+            assert_eq!(
+                calculate_pr_xp(&event, &files, "", "", StreakTier::Tier1),
+                expected_total
+            );
         }
     }
 }

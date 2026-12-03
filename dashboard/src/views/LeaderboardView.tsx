@@ -45,11 +45,9 @@ export default function LeaderboardView(props: LeaderboardViewProps) {
   const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:8080'
 
   onMount(async () => {
-    const token = localStorage.getItem('token')
-    
     try {
-      const res = await fetch(`${API_URL}/api/leaderboard?repo=${props.selectedRepo}`, {
-        headers: token ? { Authorization: `Bearer ${token}` } : {},
+      const res = await fetch(`${API_URL}/api/leaderboard?repo=${encodeURIComponent(props.selectedRepo)}`, {
+        credentials: 'include',
       })
       if (!res.ok) throw new Error()
       const data = await res.json()
@@ -63,9 +61,7 @@ export default function LeaderboardView(props: LeaderboardViewProps) {
     }
 
     try {
-      const commitsRes = await fetch(`https://api.github.com/repos/${props.selectedRepo}/commits?per_page=30`, {
-        headers: token ? { Authorization: `Bearer ${token}` } : {},
-      })
+      const commitsRes = await fetch(`https://api.github.com/repos/${props.selectedRepo}/commits?per_page=30`)
       if (commitsRes.ok) {
         const commits = await commitsRes.json()
         const mappedEvents: ActivityEvent[] = commits.map((c: any, index: number) => {
