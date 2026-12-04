@@ -11,7 +11,7 @@ No external database is required. Git remains your single source of truth, paire
 Choose **either** Hosted GitHub App Mode **or** Zero-Server GitHub Action Mode for a repository (never enable both on the same repo to avoid duplicate updates).
 
 ### Option 1: Hosted GitHub App Mode (Recommended)
-1. Click **Connect with GitHub** on the Repogee dashboard (or try the **Live Demo** / **Public Repo Explorer** with zero login).
+1. Click **Connect with GitHub** on the Repogee dashboard (or inspect any public repository `SCORE.md` directly with zero login).
 2. Click **Connect Repo** on any repository where the Repogee GitHub App is installed.
 3. Open the live leaderboard, inspect contributor character sheets, and copy live SVG badges into your `README.md`.
 
