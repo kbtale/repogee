@@ -68,47 +68,46 @@ export default function App() {
     }
 
     const params = new URLSearchParams(window.location.search)
-    const tokenParam = params.get('token')
-
-    if (tokenParam) {
-      localStorage.setItem('token', tokenParam)
+    const authError = params.get('error')
+    if (authError) {
+      showToast('GitHub authentication failed. Please try again.')
       window.history.replaceState({}, document.title, window.location.pathname)
     }
 
-    const token = localStorage.getItem('token')
-    if (token) {
-      setLoading(true)
-      try {
-        const userRes = await fetch('https://api.github.com/user', {
-          headers: { Authorization: `Bearer ${token}` },
-        })
-        if (!userRes.ok) throw new Error()
-        const userData = await userRes.json()
-        setUser({
-          login: userData.login,
-          avatar_url: userData.avatar_url,
-          name: userData.name,
-        })
-
-        const reposRes = await fetch(`${API_URL}/api/repos`, {
-          headers: { Authorization: `Bearer ${token}` },
-        })
-        if (!reposRes.ok) throw new Error()
-        const reposData = await reposRes.json()
-        setRepos(reposData)
-        
-        const activeOnboarded = reposData.find((r: Repo) => r.onboarded)
-        if (activeOnboarded) {
-          setSelectedRepo(activeOnboarded.full_name)
-        }
-
-        setActiveView('setup')
-      } catch (err) {
-        localStorage.removeItem('token')
+    setLoading(true)
+    try {
+      const userRes = await fetch(`${API_URL}/api/me`, {
+        credentials: 'include',
+      })
+      if (!userRes.ok) {
         setActiveView('landing')
-      } finally {
-        setLoading(false)
+        return
       }
+      const userData = await userRes.json()
+      setUser({
+        login: userData.login,
+        avatar_url: userData.avatar_url,
+        name: userData.name,
+      })
+
+      const reposRes = await fetch(`${API_URL}/api/repos`, {
+        credentials: 'include',
+      })
+      if (!reposRes.ok) throw new Error()
+      const reposData = await reposRes.json()
+      setRepos(reposData)
+
+      const activeOnboarded = reposData.find((r: Repo) => r.onboarded)
+      if (activeOnboarded) {
+        setSelectedRepo(activeOnboarded.full_name)
+      }
+
+      setActiveView('setup')
+    } catch {
+      setUser(null)
+      setActiveView('landing')
+    } finally {
+      setLoading(false)
     }
   })
 
@@ -127,12 +126,9 @@ export default function App() {
     window.location.href = `${API_URL}/login`
   }
 
-  const handleOnboard = async (repoFullName: string) => {
-    const token = localStorage.getItem('token')
-    if (!token) return
-
+  const handleOnboard = async (repoFullName: string, skipInstalledCheck = false) => {
     const repoInfo = repos().find((r) => r.full_name === repoFullName)
-    if (repoInfo && !repoInfo.installed) {
+    if (!skipInstalledCheck && repoInfo && !repoInfo.installed) {
       setInstallModalRepo(repoFullName)
       setInstallModalUrl("https://github.com/apps/repogee/installations/new")
       return
@@ -140,9 +136,9 @@ export default function App() {
 
     const res = await fetch(`${API_URL}/api/onboard`, {
       method: 'POST',
+      credentials: 'include',
       headers: {
         'Content-Type': 'application/json',
-        Authorization: `Bearer ${token}`,
       },
       body: JSON.stringify({ repo_full_name: repoFullName }),
     })
@@ -151,17 +147,17 @@ export default function App() {
       const wasOnboarded = repos().find((r) => r.full_name === repoFullName)?.onboarded
       setRepos(
         repos().map((r) =>
-          r.full_name === repoFullName ? { ...r, onboarded: true } : r
+          r.full_name === repoFullName ? { ...r, onboarded: true, installed: true } : r
         )
       )
       setSelectedRepo(repoFullName)
       if (wasOnboarded) {
-        showToast('Workflow updated!')
+        showToast('Leaderboard synced!')
       }
 
       try {
         const reposRes = await fetch(`${API_URL}/api/repos`, {
-          headers: { Authorization: `Bearer ${token}` },
+          credentials: 'include',
         })
         if (reposRes.ok) {
           const reposData = await reposRes.json()
@@ -186,14 +182,11 @@ export default function App() {
   }
 
   const handleOffboard = async (repoFullName: string) => {
-    const token = localStorage.getItem('token')
-    if (!token) return
-
     const res = await fetch(`${API_URL}/api/offboard`, {
       method: 'POST',
+      credentials: 'include',
       headers: {
         'Content-Type': 'application/json',
-        Authorization: `Bearer ${token}`,
       },
       body: JSON.stringify({ repo_full_name: repoFullName }),
     })
@@ -211,7 +204,7 @@ export default function App() {
 
       try {
         const reposRes = await fetch(`${API_URL}/api/repos`, {
-          headers: { Authorization: `Bearer ${token}` },
+          credentials: 'include',
         })
         if (reposRes.ok) {
           const reposData = await reposRes.json()
@@ -226,8 +219,13 @@ export default function App() {
     }
   }
 
-  const handleLogout = () => {
-    localStorage.removeItem('token')
+  const handleLogout = async () => {
+    try {
+      await fetch(`${API_URL}/api/logout`, {
+        method: 'POST',
+        credentials: 'include',
+      })
+    } catch (_) {}
     setUser(null)
     setRepos([])
     setSelectedRepo(null)
@@ -286,14 +284,12 @@ export default function App() {
         </Match>
         <Match when={!loading()}>
           <div class="view-container">
-            {/* Exiting view (old) — mounted only during transition */}
             <Show when={exitingView()}>
               {(exiting) => renderView(
                 exiting(),
                 transitionDir() === 'forward' ? 'view-exit-left' : 'view-exit-right'
               )}
             </Show>
-            {/* active view */}
             {renderView(
               activeView(),
               isTransitioning()
@@ -331,7 +327,7 @@ export default function App() {
                     if (repoName) {
                       const onFocus = () => {
                         window.removeEventListener('focus', onFocus);
-                        handleOnboard(repoName);
+                        handleOnboard(repoName, true);
                       };
                       setTimeout(() => {
                         window.addEventListener('focus', onFocus);

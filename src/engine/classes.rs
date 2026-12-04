@@ -1,5 +1,5 @@
-use std::collections::HashMap;
 use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum FuturisticClass {
@@ -139,9 +139,10 @@ impl std::fmt::Display for FuturisticClass {
 
 pub fn classify_file(path: &str) -> Option<(FuturisticClass, &'static str)> {
     let lower_path = path.to_lowercase();
-    
+
     let path_buf = std::path::Path::new(&lower_path);
-    let filename = path_buf.file_name()
+    let filename = path_buf
+        .file_name()
         .and_then(|f| f.to_str())
         .unwrap_or(&lower_path);
 
@@ -268,7 +269,8 @@ pub fn classify_file(path: &str) -> Option<(FuturisticClass, &'static str)> {
         return Some((FuturisticClass::CodeSanitarian, "Git/Linter"));
     }
 
-    let is_workflow = lower_path.contains(".github/workflows") || lower_path.contains(".github\\workflows");
+    let is_workflow =
+        lower_path.contains(".github/workflows") || lower_path.contains(".github\\workflows");
     if is_workflow
         || filename == "dockerfile"
         || filename == "containerfile"
@@ -315,10 +317,7 @@ pub fn classify_file(path: &str) -> Option<(FuturisticClass, &'static str)> {
         return Some((FuturisticClass::IaCArchitect, "IaC"));
     }
 
-    if filename == ".env"
-        || filename == ".envrc"
-        || filename.starts_with(".env.")
-    {
+    if filename == ".env" || filename == ".envrc" || filename.starts_with(".env.") {
         return Some((FuturisticClass::DesktopConfigurator, "Config"));
     }
 
@@ -333,13 +332,15 @@ pub fn classify_file(path: &str) -> Option<(FuturisticClass, &'static str)> {
 
     if let Some(ext) = filename.split('.').next_back() {
         match ext {
-            "asm" | "s" | "nasm" | "masm" | "a51" | "a66" | "asmx" | "src" | "lst" | "err" | "asp" | "cod" | "gasm" | "riscv" | "rv" | "rvs" | "rvasm" | "sparc" | "spa" | "z80" | "z80s" | "i80" | "6502" | "s65" | "65c02" | "68k" | "m68k" | "m68000" | "ppc" | "ppcasm" | "pdp" | "vax" | "mar" | "mips" | "mips32" | "mips64" | "avr" | "avrasm" => {
-                Some((FuturisticClass::SystemsEngineer, "Assembly"))
-            }
-            "c" | "h" | "i" | "pch" | "gch" | "def" | "rc" | "res" | "aps" | "cur" | "dlg" | "x" | "y" => {
-                Some((FuturisticClass::SystemsEngineer, "C"))
-            }
-            "cpp" | "cxx" | "cc" | "c++" | "hpp" | "hxx" | "hh" | "h++" | "inl" | "tcc" | "impl" | "ixx" | "cppm" | "cxxm" | "mpp" => {
+            "asm" | "s" | "nasm" | "masm" | "a51" | "a66" | "asmx" | "src" | "lst" | "err"
+            | "asp" | "cod" | "gasm" | "riscv" | "rv" | "rvs" | "rvasm" | "sparc" | "spa"
+            | "z80" | "z80s" | "i80" | "6502" | "s65" | "65c02" | "68k" | "m68k" | "m68000"
+            | "ppc" | "ppcasm" | "pdp" | "vax" | "mar" | "mips" | "mips32" | "mips64" | "avr"
+            | "avrasm" => Some((FuturisticClass::SystemsEngineer, "Assembly")),
+            "c" | "h" | "i" | "pch" | "gch" | "def" | "rc" | "res" | "aps" | "cur" | "dlg"
+            | "x" | "y" => Some((FuturisticClass::SystemsEngineer, "C")),
+            "cpp" | "cxx" | "cc" | "c++" | "hpp" | "hxx" | "hh" | "h++" | "inl" | "tcc"
+            | "impl" | "ixx" | "cppm" | "cxxm" | "mpp" => {
                 Some((FuturisticClass::SystemsEngineer, "C++"))
             }
             "rs" | "rlib" | "rmeta" | "crate" | "rustc" => {
@@ -351,7 +352,11 @@ pub fn classify_file(path: &str) -> Option<(FuturisticClass, &'static str)> {
             "go" => Some((FuturisticClass::SystemsEngineer, "Go")),
             "odin" => Some((FuturisticClass::SystemsEngineer, "Odin")),
             "hc" => Some((FuturisticClass::SystemsEngineer, "HolyC")),
-            "dts" | "dtsi" | "dtb" | "dtbo" | "svd" | "ioc" | "ld" | "lds" | "map" | "sym" | "exp" | "o" | "a" | "so" | "ko" | "elf" | "axf" | "out" | "bin" | "hex" | "srec" | "s19" | "mif" | "coe" | "dylib" | "framework" | "obj" | "lib" | "dll" | "sys" | "drv" | "ocx" | "vxd" | "386" | "exe" | "com" | "scr" | "cpl" | "msi" | "rom" | "dump" | "raw" | "efi" | "fd" | "fv" | "cap" | "il" => {
+            "dts" | "dtsi" | "dtb" | "dtbo" | "svd" | "ioc" | "ld" | "lds" | "map" | "sym"
+            | "exp" | "o" | "a" | "so" | "ko" | "elf" | "axf" | "out" | "bin" | "hex" | "srec"
+            | "s19" | "mif" | "coe" | "dylib" | "framework" | "obj" | "lib" | "dll" | "sys"
+            | "drv" | "ocx" | "vxd" | "386" | "exe" | "com" | "scr" | "cpl" | "msi" | "rom"
+            | "dump" | "raw" | "efi" | "fd" | "fv" | "cap" | "il" => {
                 Some((FuturisticClass::SystemsEngineer, "Systems Binary"))
             }
             "prg" | "crt" | "tap" | "d64" => Some((FuturisticClass::SystemsEngineer, "Retro")),
@@ -366,12 +371,15 @@ pub fn classify_file(path: &str) -> Option<(FuturisticClass, &'static str)> {
             "glsl" | "vert" | "frag" | "geom" | "tesc" | "tese" | "comp" | "vs" | "gs" => {
                 Some((FuturisticClass::ComputeArchitect, "GLSL Shader"))
             }
-            "hlsl" | "hlsli" | "fx" | "fxh" => Some((FuturisticClass::ComputeArchitect, "HLSL DirectX")),
-
-            "java" | "class" | "jar" | "war" | "ear" | "jmod" | "jsp" | "jspf" | "jspx" | "tag" | "tagx" | "tld" => {
-                Some((FuturisticClass::BackendDeveloper, "Java"))
+            "hlsl" | "hlsli" | "fx" | "fxh" => {
+                Some((FuturisticClass::ComputeArchitect, "HLSL DirectX"))
             }
-            "cs" | "csx" | "csproj" | "sln" | "resx" | "edmx" | "cshtml" | "aspx" | "ascx" | "asax" | "ashx" | "svc" | "xaml" | "xoml" | "baml" | "vb" | "vbproj" | "frm" | "bas" | "cls" | "vbp" | "ctl" | "dob" | "dsr" | "dsx" => {
+
+            "java" | "class" | "jar" | "war" | "ear" | "jmod" | "jsp" | "jspf" | "jspx" | "tag"
+            | "tagx" | "tld" => Some((FuturisticClass::BackendDeveloper, "Java")),
+            "cs" | "csx" | "csproj" | "sln" | "resx" | "edmx" | "cshtml" | "aspx" | "ascx"
+            | "asax" | "ashx" | "svc" | "xaml" | "xoml" | "baml" | "vb" | "vbproj" | "frm"
+            | "bas" | "cls" | "vbp" | "ctl" | "dob" | "dsr" | "dsx" => {
                 Some((FuturisticClass::BackendDeveloper, "C#/VB"))
             }
             "kt" | "kts" | "ktm" => Some((FuturisticClass::BackendDeveloper, "Kotlin")),
@@ -380,15 +388,15 @@ pub fn classify_file(path: &str) -> Option<(FuturisticClass, &'static str)> {
             "php" | "php3" | "php4" | "php5" | "phps" | "phar" | "ctp" => {
                 Some((FuturisticClass::BackendDeveloper, "PHP"))
             }
-            "pas" | "dpr" | "dfm" | "xfm" | "dpk" | "dcu" | "ppu" | "or" | "bpl" | "dcp" | "lfm" | "lrs" | "lpi" | "lps" | "lpk" => {
+            "pas" | "dpr" | "dfm" | "xfm" | "dpk" | "dcu" | "ppu" | "or" | "bpl" | "dcp"
+            | "lfm" | "lrs" | "lpi" | "lps" | "lpk" => {
                 Some((FuturisticClass::BackendDeveloper, "Pascal"))
             }
             "cbl" | "cob" | "cpy" | "cobol" | "pco" | "cobc" | "cblc" | "cobol85" => {
                 Some((FuturisticClass::BackendDeveloper, "COBOL"))
             }
-            "f" | "for" | "f77" | "f90" | "f95" | "f03" | "f08" | "f15" | "f18" | "f23" | "fpp" | "ftn" | "fi" => {
-                Some((FuturisticClass::BackendDeveloper, "Fortran"))
-            }
+            "f" | "for" | "f77" | "f90" | "f95" | "f03" | "f08" | "f15" | "f18" | "f23" | "fpp"
+            | "ftn" | "fi" => Some((FuturisticClass::BackendDeveloper, "Fortran")),
             "adb" | "ads" | "ada" | "gpr" => Some((FuturisticClass::BackendDeveloper, "Ada")),
             "groovy" | "gvy" => Some((FuturisticClass::BackendDeveloper, "Groovy")),
             "scala" | "sc" | "sbt" => Some((FuturisticClass::BackendDeveloper, "Scala")),
@@ -398,13 +406,18 @@ pub fn classify_file(path: &str) -> Option<(FuturisticClass, &'static str)> {
             "lisp" | "lsp" | "scm" | "ss" | "sps" | "rkt" | "rktd" | "rktl" | "r6rs" => {
                 Some((FuturisticClass::DeclarativeMathematician, "Lisp/Scheme"))
             }
-            "clj" | "cljs" | "cljc" | "cljx" => Some((FuturisticClass::DeclarativeMathematician, "Clojure")),
-            "erl" | "hrl" | "beam" => Some((FuturisticClass::DeclarativeMathematician, "Erlang")),
-            "ex" | "exs" | "eex" | "heex" | "leex" => Some((FuturisticClass::DeclarativeMathematician, "Elixir")),
-            "ml" | "mli" | "mll" | "mly" | "cmo" | "cmi" | "cmx" | "cma" | "cmxa" | "cmxs" | "re" | "rei" => {
-                Some((FuturisticClass::DeclarativeMathematician, "OCaml/Reason"))
+            "clj" | "cljs" | "cljc" | "cljx" => {
+                Some((FuturisticClass::DeclarativeMathematician, "Clojure"))
             }
-            "fs" | "fsi" | "fsx" | "fsproj" => Some((FuturisticClass::DeclarativeMathematician, "F#")),
+            "erl" | "hrl" | "beam" => Some((FuturisticClass::DeclarativeMathematician, "Erlang")),
+            "ex" | "exs" | "eex" | "heex" | "leex" => {
+                Some((FuturisticClass::DeclarativeMathematician, "Elixir"))
+            }
+            "ml" | "mli" | "mll" | "mly" | "cmo" | "cmi" | "cmx" | "cma" | "cmxa" | "cmxs"
+            | "re" | "rei" => Some((FuturisticClass::DeclarativeMathematician, "OCaml/Reason")),
+            "fs" | "fsi" | "fsx" | "fsproj" => {
+                Some((FuturisticClass::DeclarativeMathematician, "F#"))
+            }
             "gleam" => Some((FuturisticClass::DeclarativeMathematician, "Gleam")),
             "roc" => Some((FuturisticClass::DeclarativeMathematician, "Roc")),
             "elm" => Some((FuturisticClass::DeclarativeMathematician, "Elm")),
@@ -417,13 +430,16 @@ pub fn classify_file(path: &str) -> Option<(FuturisticClass, &'static str)> {
                 Some((FuturisticClass::FrontendArtisan, "HTML"))
             }
             "js" | "mjs" | "cjs" => Some((FuturisticClass::FrontendArtisan, "JavaScript")),
-            "ts" | "d.ts" | "cts" | "flow" => Some((FuturisticClass::FrontendArtisan, "TypeScript")),
+            "ts" | "d.ts" | "cts" | "flow" => {
+                Some((FuturisticClass::FrontendArtisan, "TypeScript"))
+            }
             "jsx" | "tsx" => Some((FuturisticClass::FrontendArtisan, "React/TSX")),
             "vue" => Some((FuturisticClass::FrontendArtisan, "Vue")),
             "svelte" => Some((FuturisticClass::FrontendArtisan, "Svelte")),
             "astro" => Some((FuturisticClass::FrontendArtisan, "Astro")),
             "wasm" | "wat" => Some((FuturisticClass::FrontendArtisan, "WebAssembly")),
-            "njk" | "liquid" | "hbs" | "mustache" | "ejs" | "pug" | "jade" | "haml" | "slim" | "twig" | "blade.php" | "volt" | "solid" | "mst" | "tmpl" => {
+            "njk" | "liquid" | "hbs" | "mustache" | "ejs" | "pug" | "jade" | "haml" | "slim"
+            | "twig" | "blade.php" | "volt" | "solid" | "mst" | "tmpl" => {
                 Some((FuturisticClass::FrontendArtisan, "Template"))
             }
 
@@ -433,25 +449,34 @@ pub fn classify_file(path: &str) -> Option<(FuturisticClass, &'static str)> {
             "styl" => Some((FuturisticClass::StyleSculptor, "Stylus")),
             "postcss" | "pcss" => Some((FuturisticClass::StyleSculptor, "PostCSS")),
 
-            "py" | "pyw" | "pyc" | "pyo" | "pyd" | "pyi" => Some((FuturisticClass::DataAlchemist, "Python")),
+            "py" | "pyw" | "pyc" | "pyo" | "pyd" | "pyi" => {
+                Some((FuturisticClass::DataAlchemist, "Python"))
+            }
             "ipynb" => Some((FuturisticClass::DataAlchemist, "Jupyter")),
-            "r" | "R" | "RData" | "rda" | "rds" | "Rmd" | "Rnw" => Some((FuturisticClass::DataAlchemist, "R")),
+            "r" | "R" | "RData" | "rda" | "rds" | "Rmd" | "Rnw" => {
+                Some((FuturisticClass::DataAlchemist, "R"))
+            }
             "jl" => Some((FuturisticClass::DataAlchemist, "Julia")),
             "mat" | "fig" | "mlx" => Some((FuturisticClass::DataAlchemist, "MATLAB")),
             "parquet" | "feather" | "arrow" | "ipc" | "h5" | "hdf5" | "nc" | "cdf" => {
                 Some((FuturisticClass::DataAlchemist, "Data Storage"))
             }
-            "csv" | "tsv" | "dat" | "xlsx" | "xls" => Some((FuturisticClass::DataAlchemist, "Spreadsheet")),
+            "csv" | "tsv" | "dat" | "xlsx" | "xls" => {
+                Some((FuturisticClass::DataAlchemist, "Spreadsheet"))
+            }
 
-            "fasta" | "fa" | "fastq" | "fq" | "bam" | "sam" => Some((FuturisticClass::Bioinformatician, "FASTA/BAM")),
+            "fasta" | "fa" | "fastq" | "fq" | "bam" | "sam" => {
+                Some((FuturisticClass::Bioinformatician, "FASTA/BAM"))
+            }
             "vcf" => Some((FuturisticClass::Bioinformatician, "VCF")),
             "pdb" | "cif" | "mmcif" => Some((FuturisticClass::Bioinformatician, "PDB")),
             "gff" | "gtf" | "gff3" => Some((FuturisticClass::Bioinformatician, "GFF/GTF")),
 
-            "sql" | "mysql" | "pgsql" | "ddl" | "dml" | "dcl" | "tab" | "viw" | "prc" | "fnc" | "idx" | "sp" => {
-                Some((FuturisticClass::DatabaseAdministrator, "SQL"))
+            "sql" | "mysql" | "pgsql" | "ddl" | "dml" | "dcl" | "tab" | "viw" | "prc" | "fnc"
+            | "idx" | "sp" => Some((FuturisticClass::DatabaseAdministrator, "SQL")),
+            "sqlite" | "sqlite3" | "db3" | "sl3" => {
+                Some((FuturisticClass::DatabaseAdministrator, "SQLite"))
             }
-            "sqlite" | "sqlite3" | "db3" | "sl3" => Some((FuturisticClass::DatabaseAdministrator, "SQLite")),
 
             "bson" | "mongo" => Some((FuturisticClass::NoSqlSpecialist, "MongoDB")),
             "cypher" | "cql" => Some((FuturisticClass::NoSqlSpecialist, "Neo4j/Graph")),
@@ -467,13 +492,17 @@ pub fn classify_file(path: &str) -> Option<(FuturisticClass, &'static str)> {
             "yaml" | "yml" => Some((FuturisticClass::CodecKeeper, "YAML")),
             "toml" => Some((FuturisticClass::CodecKeeper, "TOML")),
             "xml" | "xsd" | "xslt" => Some((FuturisticClass::CodecKeeper, "XML")),
-            "pem" | "pub" | "key" | "gpg" | "pgp" => Some((FuturisticClass::CodecKeeper, "SSH/Crypt")),
+            "pem" | "pub" | "key" | "gpg" | "pgp" => {
+                Some((FuturisticClass::CodecKeeper, "SSH/Crypt"))
+            }
 
             "tf" | "tfvars" => Some((FuturisticClass::IaCArchitect, "Terraform")),
             "bicep" => Some((FuturisticClass::IaCArchitect, "Bicep")),
             "nix" => Some((FuturisticClass::IaCArchitect, "Nix")),
 
-            "apk" | "aab" | "aar" | "smali" | "axml" => Some((FuturisticClass::MobileDeveloper, "Android")),
+            "apk" | "aab" | "aar" | "smali" | "axml" => {
+                Some((FuturisticClass::MobileDeveloper, "Android"))
+            }
             "storyboard" | "xib" | "xcassets" | "xcodeproj" | "xcworkspace" => {
                 Some((FuturisticClass::MobileDeveloper, "iOS Storyboard"))
             }
@@ -484,12 +513,16 @@ pub fn classify_file(path: &str) -> Option<(FuturisticClass, &'static str)> {
                 Some((FuturisticClass::VirtualArchitect, "Unity"))
             }
             "uasset" | "umap" | "uplugin" => Some((FuturisticClass::VirtualArchitect, "Unreal")),
-            "tscn" | "tres" | "gd" | "gdshader" => Some((FuturisticClass::VirtualArchitect, "Godot")),
+            "tscn" | "tres" | "gd" | "gdshader" => {
+                Some((FuturisticClass::VirtualArchitect, "Godot"))
+            }
             "gml" | "yy" | "yyp" => Some((FuturisticClass::VirtualArchitect, "GameMaker")),
 
             "fbx" | "gltf" | "glb" | "dae" => Some((FuturisticClass::Assets3DDesigner, "3D Model")),
             "blend" => Some((FuturisticClass::Assets3DDesigner, "Blender")),
-            "step" | "stp" | "dxf" | "dwg" => Some((FuturisticClass::Assets3DDesigner, "CAD Model")),
+            "step" | "stp" | "dxf" | "dwg" => {
+                Some((FuturisticClass::Assets3DDesigner, "CAD Model"))
+            }
             "stl" | "3mf" => Some((FuturisticClass::Assets3DDesigner, "3D Print")),
 
             "vst" | "vst3" => Some((FuturisticClass::AcousticDesigner, "VST Plugin")),
@@ -549,7 +582,9 @@ pub fn classify_dominant_class(files: &[String]) -> Option<(FuturisticClass, Str
     for file in files {
         if let Some((class, lang_name)) = classify_file(file) {
             *class_counts.entry(class).or_insert(0) += 1;
-            *suffix_counts.entry((class, lang_name.to_string())).or_insert(0) += 1;
+            *suffix_counts
+                .entry((class, lang_name.to_string()))
+                .or_insert(0) += 1;
         }
     }
 
@@ -557,7 +592,8 @@ pub fn classify_dominant_class(files: &[String]) -> Option<(FuturisticClass, Str
         return None;
     }
 
-    let dominant_class = class_counts.into_iter()
+    let dominant_class = class_counts
+        .into_iter()
         .max_by_key(|&(_, count)| count)
         .map(|(class, _)| class)?;
 
@@ -574,7 +610,12 @@ pub fn classify_dominant_class(files: &[String]) -> Option<(FuturisticClass, Str
     let lang_str = best_lang.unwrap_or_else(|| {
         for file in files {
             if classify_file(file).map(|(c, _)| c) == Some(dominant_class) {
-                let ext = file.split('.').next_back().unwrap_or("").trim().to_uppercase();
+                let ext = file
+                    .split('.')
+                    .next_back()
+                    .unwrap_or("")
+                    .trim()
+                    .to_uppercase();
                 if !ext.is_empty() {
                     return ext;
                 }
