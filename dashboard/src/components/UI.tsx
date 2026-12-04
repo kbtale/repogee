@@ -95,9 +95,7 @@ export function BrandMark(props: { onClick?: () => void }) {
       class="flex items-center gap-2.5 rounded-full pr-2 text-left"
       aria-label="Repogee Home"
     >
-      <div class="w-8 h-8 rounded-full bg-theme-accent flex items-center justify-center shrink-0">
-        <ShieldIcon class="w-4 h-4 text-[#070A13]" />
-      </div>
+      <ShieldIcon class="w-8 h-8 shrink-0" />
       <span class="font-montserrat font-extrabold text-sm sm:text-base tracking-widest uppercase text-theme-primary">
         repogee
       </span>

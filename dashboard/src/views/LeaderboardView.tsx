@@ -216,9 +216,9 @@ export default function LeaderboardView(props: LeaderboardViewProps) {
               type="button"
               onClick={props.onBack}
               aria-label="Back to repositories"
-              class="w-10 h-10 rounded-full bg-theme-accent flex items-center justify-center shrink-0 cursor-pointer"
+              class="w-10 h-10 rounded-full flex items-center justify-center shrink-0 cursor-pointer"
             >
-              <ShieldIcon class="w-5 h-5 text-[#070A13]" />
+              <ShieldIcon class="w-10 h-10" />
             </button>
 
             <TabsList aria-label="Dashboard sections" class="flex flex-col gap-5">

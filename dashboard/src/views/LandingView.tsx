@@ -61,14 +61,8 @@ export default function LandingView(props: LandingViewProps) {
       </PillHeader>
 
       <section class="max-w-5xl w-full mx-auto px-4 sm:px-6 pt-14 sm:pt-24 pb-16 flex flex-col items-center text-center">
-        <div
-          style={{
-            'background-color': 'var(--theme-accent-soft)',
-            'border-color': 'var(--theme-accent-border)',
-          }}
-          class="w-16 h-16 rounded-full border flex items-center justify-center mb-7 text-theme-accent"
-        >
-          <ShieldIcon class="w-8 h-8" />
+        <div class="mb-7 flex items-center justify-center">
+          <ShieldIcon class="w-18 h-18 sm:w-20 sm:h-20 drop-shadow-sm" />
         </div>
 
         <h1 class="font-montserrat text-4xl sm:text-6xl font-extrabold text-theme-primary tracking-tight leading-[1.08] max-w-4xl mb-5 mt-0">
