@@ -1,3 +1,11 @@
+@import "@ui-sdk/core/layer.css";
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
 :root {
   --theme-bg: #070A13;
   --theme-card: #0E1322;
@@ -6,10 +14,14 @@
   --theme-primary: #F7F7FF;
   --theme-secondary: #BDD5EA;
   --theme-accent: #FE5F55;
+  --theme-accent-soft: rgba(254, 95, 85, 0.14);
+  --theme-accent-border: rgba(254, 95, 85, 0.32);
   --theme-glaucous: #577399;
+  --ease-out-snappy: cubic-bezier(0.23, 1, 0.32, 1);
 
   background-color: var(--theme-bg);
   color: var(--theme-primary);
+  color-scheme: dark;
 }
 
 :root.light {
@@ -17,10 +29,13 @@
   --theme-card: #FFFFFF;
   --theme-border: #BDD5EA;
   --theme-border-sub: #EAF1F8;
-  --theme-primary: #495867;
-  --theme-secondary: #577399;
-  --theme-accent: #FE5F55;
+  --theme-primary: #1F2937;
+  --theme-secondary: #495867;
+  --theme-accent: #D63E34;
+  --theme-accent-soft: rgba(214, 62, 52, 0.12);
+  --theme-accent-border: rgba(214, 62, 52, 0.3);
   --theme-glaucous: #495867;
+  color-scheme: light;
 
   background-color: var(--theme-bg);
   color: var(--theme-primary);
@@ -34,7 +49,7 @@ body {
   font-family: 'Hind Madurai', sans-serif;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
-  transition: background-color 0.2s ease, color 0.2s ease;
+  transition: background-color 180ms ease, color 180ms ease;
 }
 
 .font-montserrat {
@@ -74,16 +89,23 @@ button {
   cursor: pointer;
   color: inherit;
   font: inherit;
-  outline: none;
+}
+
+button:focus-visible,
+a:focus-visible,
+input:focus-visible,
+[tabindex]:focus-visible {
+  outline: 2px solid var(--theme-accent);
+  outline-offset: 2px;
 }
 
 .badge {
   display: inline-flex;
   align-items: center;
-  font-size: 8px;
+  font-size: 10px;
   font-weight: 700;
   text-transform: uppercase;
-  letter-spacing: 0.1em;
+  letter-spacing: 0.08em;
   padding: 4px 10px;
   border-radius: 9999px;
   border: 1px solid transparent;
@@ -92,9 +114,9 @@ button {
 }
 
 .badge-accent {
-  background-color: rgba(254, 95, 85, 0.1);
+  background-color: rgba(254, 95, 85, 0.14);
   color: var(--theme-accent);
-  border-color: rgba(254, 95, 85, 0.2);
+  border-color: rgba(254, 95, 85, 0.28);
 }
 
 .badge-secondary {
@@ -103,75 +125,92 @@ button {
   border-color: var(--theme-border);
 }
 
-.view-container {
-  position: relative;
-  width: 100%;
-  min-height: 100vh;
-  overflow-x: hidden;
-  background-color: var(--theme-bg);
-  transition: background-color 0.2s ease;
-}
-
 .view-panel {
   width: 100%;
   min-height: 100vh;
+  animation: viewFadeIn 180ms var(--ease-out-snappy);
 }
 
-/* At rest — normal document flow, no animation overhead */
-.view-panel.view-idle {
-  position: relative;
+@keyframes viewFadeIn {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
 }
 
-/* During transition — both panels stack via absolute positioning */
-.view-panel.view-enter-from-right,
-.view-panel.view-enter-from-left,
-.view-panel.view-exit-left,
-.view-panel.view-exit-right {
-  position: absolute;
-  top: 0;
-  left: 0;
+[data-slot="dialog-backdrop"] {
+  position: fixed;
+  inset: 0;
+  background: rgba(5, 8, 16, 0.72);
+  backdrop-filter: blur(4px);
+  transition: opacity 180ms var(--ease-out-snappy);
 }
 
-/* Enter from right (forward navigation) */
-.view-panel.view-enter-from-right {
-  animation: slideInFromRight 450ms cubic-bezier(0.25, 0.46, 0.45, 0.94) forwards;
-  z-index: 2;
+[data-slot="dialog-backdrop"][data-starting-style],
+[data-slot="dialog-backdrop"][data-ending-style] {
+  opacity: 0;
 }
 
-/* Enter from left (backward navigation) */
-.view-panel.view-enter-from-left {
-  animation: slideInFromLeft 450ms cubic-bezier(0.25, 0.46, 0.45, 0.94) forwards;
-  z-index: 2;
+[data-slot="dialog-content"] {
+  position: fixed;
+  inset: 0;
+  margin: auto;
+  height: fit-content;
+  max-height: min(88vh, 760px);
+  overflow-y: auto;
+  transition: opacity 180ms var(--ease-out-snappy), transform 180ms var(--ease-out-snappy);
 }
 
-/* Exit to left (forward navigation — old view) */
-.view-panel.view-exit-left {
-  animation: slideOutToLeft 450ms cubic-bezier(0.25, 0.46, 0.45, 0.94) forwards;
-  z-index: 1;
+[data-slot="dialog-content"][data-starting-style],
+[data-slot="dialog-content"][data-ending-style] {
+  opacity: 0;
+  transform: scale(0.96);
 }
 
-/* Exit to right (backward navigation — old view) */
-.view-panel.view-exit-right {
-  animation: slideOutToRight 450ms cubic-bezier(0.25, 0.46, 0.45, 0.94) forwards;
-  z-index: 1;
+[data-slot="menu-content"],
+[data-slot="popover-content"] {
+  transform-origin: var(--transform-origin);
+  transition: opacity 150ms var(--ease-out-snappy), transform 150ms var(--ease-out-snappy);
 }
 
-@keyframes slideInFromRight {
-  from { transform: translateX(100%); }
-  to   { transform: translateX(0); }
+[data-slot="menu-content"][data-starting-style],
+[data-slot="menu-content"][data-ending-style],
+[data-slot="popover-content"][data-starting-style],
+[data-slot="popover-content"][data-ending-style] {
+  opacity: 0;
+  transform: scale(0.96);
 }
 
-@keyframes slideInFromLeft {
-  from { transform: translateX(-100%); }
-  to   { transform: translateX(0); }
+[data-slot="toast-region"] {
+  position: fixed;
+  bottom: 1.5rem;
+  right: 1.5rem;
+  z-index: 120;
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  max-width: min(22rem, calc(100vw - 2rem));
 }
 
-@keyframes slideOutToLeft {
-  from { transform: translateX(0); }
-  to   { transform: translateX(-100%); }
+[data-slot="toast"] {
+  transition: opacity 180ms var(--ease-out-snappy), transform 180ms var(--ease-out-snappy);
 }
 
-@keyframes slideOutToRight {
-  from { transform: translateX(0); }
-  to   { transform: translateX(100%); }
+[data-slot="toast"][data-starting-style],
+[data-slot="toast"][data-ending-style] {
+  opacity: 0;
+  transform: translateY(8px);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
 }
