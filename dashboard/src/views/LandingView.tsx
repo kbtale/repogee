@@ -1,13 +1,11 @@
-import { createSignal, For, Show } from 'solid-js'
-import { DEMO_CONTRIBUTORS, DEMO_REPO_NAME } from '../data/demoRepo'
+import { createSignal, Show } from 'solid-js'
 import type { ThemeMode } from '../types'
-import { formatXPNumber, validateRepoSlug } from '../utils/rpg'
-import { GitHubIcon, SearchIcon, ShieldIcon, TrophyIcon } from '../components/BrandIcons'
+import { validateRepoSlug } from '../utils/rpg'
+import { GitHubIcon, SearchIcon, ShieldIcon } from '../components/BrandIcons'
 import { BrandMark, Button, Card, PillHeader, ThemeToggle } from '../components/UI'
 
 interface LandingViewProps {
   onLogin: () => void
-  onOpenDemo: () => void
   onExploreRepo: (repoFullName: string) => void
   theme: ThemeMode
   onToggleTheme: () => void
@@ -28,7 +26,7 @@ export default function LandingView(props: LandingViewProps) {
     event.preventDefault()
     const slug = validateRepoSlug(repoInput())
     if (!slug) {
-      setInputError('Enter a public GitHub repository as owner/repo (for example, kbtale/repogee).')
+      setInputError('Enter a public GitHub repository as owner/repo.')
       return
     }
     setInputError(null)
@@ -62,10 +60,15 @@ export default function LandingView(props: LandingViewProps) {
         </div>
       </PillHeader>
 
-      <section class="max-w-5xl w-full mx-auto px-4 sm:px-6 pt-12 sm:pt-20 pb-14 flex flex-col items-center text-center">
-        <div class="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full border border-theme-border bg-theme-card text-[11px] font-montserrat font-bold uppercase tracking-widest text-theme-secondary mb-6">
-          <span class="w-2 h-2 rounded-full bg-theme-accent" />
-          <span>Stateless SCORE.md RPG Engine</span>
+      <section class="max-w-5xl w-full mx-auto px-4 sm:px-6 pt-14 sm:pt-24 pb-16 flex flex-col items-center text-center">
+        <div
+          style={{
+            'background-color': 'var(--theme-accent-soft)',
+            'border-color': 'var(--theme-accent-border)',
+          }}
+          class="w-16 h-16 rounded-full border flex items-center justify-center mb-7 text-theme-accent"
+        >
+          <ShieldIcon class="w-8 h-8" />
         </div>
 
         <h1 class="font-montserrat text-4xl sm:text-6xl font-extrabold text-theme-primary tracking-tight leading-[1.08] max-w-4xl mb-5 mt-0">
@@ -81,9 +84,12 @@ export default function LandingView(props: LandingViewProps) {
             <GitHubIcon class="w-4 h-4 shrink-0" />
             <span>Connect with GitHub</span>
           </Button>
-          <Button variant="outline" onClick={props.onOpenDemo} class="w-full sm:w-auto py-4 px-8">
-            <TrophyIcon class="w-4 h-4 shrink-0" />
-            <span>Try Live Demo</span>
+          <Button
+            variant="outline"
+            onClick={() => scrollToSection('how-it-works')}
+            class="w-full sm:w-auto py-4 px-8"
+          >
+            <span>How It Works</span>
           </Button>
         </div>
 
@@ -102,13 +108,13 @@ export default function LandingView(props: LandingViewProps) {
                 setRepoInput(e.currentTarget.value)
                 if (inputError()) setInputError(null)
               }}
-              placeholder="Explore any public repo (e.g. kbtale/repogee) without login"
+              placeholder="Inspect a public repository SCORE.md (owner/repo)"
               aria-label="Public GitHub repository owner and name"
               class="w-full py-2.5 pr-3 bg-transparent border-none text-sm text-theme-primary placeholder-theme-glaucous/70 font-hind focus:outline-none"
             />
           </div>
           <Button type="submit" variant="secondary" class="py-2.5 px-6 shrink-0">
-            <span>Explore Repo</span>
+            <span>Inspect Repo</span>
           </Button>
         </form>
 
@@ -119,75 +125,6 @@ export default function LandingView(props: LandingViewProps) {
             </p>
           )}
         </Show>
-
-        <div class="mt-3 flex items-center justify-center gap-2 flex-wrap text-xs text-theme-secondary font-hind">
-          <span>Quick preview:</span>
-          <button
-            type="button"
-            onClick={props.onOpenDemo}
-            class="underline underline-offset-4 hover:text-theme-accent transition-colors cursor-pointer font-semibold"
-          >
-            {DEMO_REPO_NAME} (Live Showcase)
-          </button>
-        </div>
-
-        <div class="w-full mt-12 bg-theme-card border border-theme-border rounded-3xl p-5 sm:p-7 text-left shadow-lg">
-          <div class="flex flex-wrap items-center justify-between gap-3 pb-4 mb-4 border-b border-theme-border/40">
-            <div class="flex items-center gap-2.5">
-              <div
-                style={{
-                  'background-color': 'var(--theme-accent-soft)',
-                  'border-color': 'var(--theme-accent-border)',
-                }}
-                class="w-7 h-7 rounded-full border flex items-center justify-center text-theme-accent shrink-0"
-              >
-                <ShieldIcon class="w-3.5 h-3.5" />
-              </div>
-              <div>
-                <div class="font-montserrat font-extrabold text-xs uppercase tracking-widest text-theme-primary">
-                  {DEMO_REPO_NAME} / SCORE.md
-                </div>
-                <div class="text-[11px] text-theme-secondary font-hind">
-                  Live RPG Guild Snapshot
-                </div>
-              </div>
-            </div>
-            <button
-              type="button"
-              onClick={props.onOpenDemo}
-              class="badge badge-accent cursor-pointer hover:opacity-85 transition-opacity"
-            >
-              Open Full Board
-            </button>
-          </div>
-
-          <div class="grid grid-cols-1 md:grid-cols-3 gap-3">
-            <For each={DEMO_CONTRIBUTORS.slice(0, 3)}>
-              {(member, idx) => (
-                <button
-                  type="button"
-                  onClick={props.onOpenDemo}
-                  class="text-left p-4 rounded-2xl bg-theme-bg border border-theme-border/50 hover:border-theme-accent transition-colors flex flex-col gap-2 cursor-pointer"
-                >
-                  <div class="flex items-center justify-between gap-2">
-                    <span class="font-montserrat font-bold text-xs text-theme-primary truncate">
-                      #{idx() + 1} @{member.username}
-                    </span>
-                    <span class="font-montserrat font-extrabold text-xs text-theme-accent">
-                      LVL {member.level}
-                    </span>
-                  </div>
-                  <div class="text-[11px] text-theme-secondary font-molengo truncate">
-                    {member.class}: {member.subclass}
-                  </div>
-                  <div class="text-[11px] text-theme-primary/80 font-montserrat font-bold">
-                    {formatXPNumber(member.xp)} XP
-                  </div>
-                </button>
-              )}
-            </For>
-          </div>
-        </div>
       </section>
 
       <section
@@ -213,7 +150,7 @@ export default function LandingView(props: LandingViewProps) {
                 Sign In with GitHub
               </h3>
               <p class="text-sm text-theme-secondary font-hind leading-relaxed m-0">
-                Authenticate securely with HttpOnly session cookies and minimal scopes, or explore any public repo first with no account.
+                Authenticate securely with HttpOnly session cookies and minimal scopes, or inspect any public repository directly.
               </p>
             </div>
           </Card>

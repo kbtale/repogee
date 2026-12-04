@@ -1,6 +1,5 @@
 import { createSignal, onSettled, Show } from 'solid-js'
 import { Tabs, TabsList, TabsPanel, TabsTab } from '@ui-sdk/solid/tabs'
-import { DEMO_CONTRIBUTORS, DEMO_EVENTS } from '../data/demoRepo'
 import type {
   ActivityEvent,
   AuthUser,
@@ -83,13 +82,6 @@ export default function LeaderboardView(props: LeaderboardViewProps) {
     let cancelled = false
 
     const loadData = async () => {
-      if (props.mode === 'demo') {
-        setContributors(DEMO_CONTRIBUTORS)
-        setEvents(DEMO_EVENTS)
-        setLoading(false)
-        return
-      }
-
       const [owner, repo] = props.selectedRepo.split('/')
       let loadedStats: Contributor[] = []
 
@@ -345,9 +337,7 @@ export default function LeaderboardView(props: LeaderboardViewProps) {
               </div>
               <Show when={props.mode !== 'authenticated'}>
                 <span class="hidden sm:inline-flex shrink-0">
-                  <span class="badge badge-accent">
-                    {props.mode === 'demo' ? 'Live Demo' : 'Public Preview'}
-                  </span>
+                  <span class="badge badge-accent">Public Preview</span>
                 </span>
               </Show>
             </div>

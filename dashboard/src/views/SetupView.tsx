@@ -25,7 +25,6 @@ interface SetupViewProps {
   onOnboard: (repoFullName: string) => Promise<void>
   onOffboard: (repoFullName: string) => Promise<void>
   onViewLeaderboard: (repoFullName: string) => void
-  onOpenDemo: () => void
   onNotify: (message: string) => void
   onLogout: () => void
 }
@@ -194,17 +193,10 @@ export default function SetupView(props: SetupViewProps) {
           <For
             each={filteredRepos()}
             fallback={
-              <div class="col-span-full py-16 text-center border border-dashed border-theme-border rounded-3xl bg-theme-card px-4 flex flex-col items-center gap-4">
+              <div class="col-span-full py-16 text-center border border-dashed border-theme-border rounded-3xl bg-theme-card px-4 flex flex-col items-center gap-3">
                 <p class="text-theme-secondary font-molengo text-lg m-0">
                   No matching repositories found
                 </p>
-                <button
-                  type="button"
-                  onClick={props.onOpenDemo}
-                  class="px-5 py-2.5 rounded-full border border-theme-accent text-theme-accent font-montserrat font-bold text-xs uppercase tracking-wider hover:bg-theme-accent hover:text-[#070A13] transition-colors cursor-pointer"
-                >
-                  Open Interactive Demo
-                </button>
               </div>
             }
           >

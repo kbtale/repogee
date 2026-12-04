@@ -6,7 +6,6 @@ import {
   ToastRegion,
   ToastTitle,
 } from '@ui-sdk/solid/toast'
-import { DEMO_REPO_NAME } from './data/demoRepo'
 import type { AuthUser, LeaderboardSourceMode, Repo, ThemeMode, ViewName } from './types'
 import { validateRepoSlug } from './utils/rpg'
 import { CloseIcon } from './components/BrandIcons'
@@ -21,7 +20,7 @@ export default function App() {
   const [user, setUser] = createSignal<AuthUser | null>(null)
   const [repos, setRepos] = createSignal<Repo[]>([])
   const [selectedRepo, setSelectedRepo] = createSignal<string | null>(null)
-  const [leaderboardMode, setLeaderboardMode] = createSignal<LeaderboardSourceMode>('demo')
+  const [leaderboardMode, setLeaderboardMode] = createSignal<LeaderboardSourceMode>('public')
   const [theme, setTheme] = createSignal<ThemeMode>('dark')
   const [installModalUrl, setInstallModalUrl] = createSignal<string | null>(null)
   const [installModalRepo, setInstallModalRepo] = createSignal<string | null>(null)
@@ -52,12 +51,6 @@ export default function App() {
     applyTheme(theme() === 'dark' ? 'light' : 'dark')
   }
 
-  const openDemo = () => {
-    setSelectedRepo(DEMO_REPO_NAME)
-    setLeaderboardMode('demo')
-    navigateTo('leaderboard')
-  }
-
   const openPublicRepo = (repoFullName: string) => {
     setSelectedRepo(repoFullName)
     setLeaderboardMode('public')
@@ -70,17 +63,11 @@ export default function App() {
 
     const params = new URLSearchParams(window.location.search)
     const authError = params.get('error')
-    const demoParam = params.get('demo')
     const repoParam = params.get('repo')
 
     if (authError) {
       notify('GitHub sign-in did not complete. Please try again.')
       window.history.replaceState({}, document.title, window.location.pathname)
-    }
-
-    if (demoParam === '1') {
-      openDemo()
-      return () => toaster.dismiss()
     }
 
     if (repoParam) {
@@ -268,7 +255,6 @@ export default function App() {
               <Match when={activeView() === 'landing'}>
                 <LandingView
                   onLogin={handleLogin}
-                  onOpenDemo={openDemo}
                   onExploreRepo={openPublicRepo}
                   theme={theme()}
                   onToggleTheme={toggleTheme}
@@ -290,7 +276,6 @@ export default function App() {
                         setLeaderboardMode('authenticated')
                         navigateTo('leaderboard')
                       }}
-                      onOpenDemo={openDemo}
                       onNotify={notify}
                       onLogout={handleLogout}
                     />

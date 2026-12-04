@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { DEMO_CONTRIBUTORS } from '../data/demoRepo'
+import type { Contributor } from '../types'
 import {
   buildActionWorkflowYaml,
   buildBadgeMarkdown,
@@ -14,6 +14,57 @@ import {
   rankContributors,
   validateRepoSlug,
 } from './rpg'
+
+const FIXTURE_CONTRIBUTORS: Contributor[] = [
+  {
+    username: 'alice',
+    class: 'Systems Engineer',
+    subclass: 'Rust Vanguard',
+    level: 14,
+    xp: 3240,
+    last_active: new Date().toISOString(),
+  },
+  {
+    username: 'bob',
+    class: 'Frontend Artisan',
+    subclass: 'TypeScript Sculptor',
+    level: 11,
+    xp: 2150,
+    last_active: null,
+  },
+  {
+    username: 'carol',
+    class: 'DevOps Engineer',
+    subclass: 'Docker Commander',
+    level: 9,
+    xp: 1420,
+    last_active: null,
+  },
+  {
+    username: 'dave',
+    class: 'Data Alchemist',
+    subclass: 'Python Sorcerer',
+    level: 7,
+    xp: 890,
+    last_active: null,
+  },
+  {
+    username: 'erin',
+    class: 'Database Administrator',
+    subclass: 'SQL Archivist',
+    level: 5,
+    xp: 480,
+    last_active: null,
+  },
+  {
+    username: 'frank',
+    class: 'Chronicler',
+    subclass: 'Markdown Scribe',
+    level: 4,
+    xp: 310,
+    last_active: null,
+  },
+]
 
 describe('rpg utilities', () => {
   it('matches Rust leveling formula floor(0.25 * sqrt(xp))', () => {
@@ -47,7 +98,7 @@ describe('rpg utilities', () => {
   })
 
   it('classifies all 27 developer classes accurately into composition buckets', () => {
-    const comp = getClassComposition(DEMO_CONTRIBUTORS)
+    const comp = getClassComposition(FIXTURE_CONTRIBUTORS)
     expect(comp.total).toBe(6)
     expect(comp.backend).toBe(17)
     expect(comp.frontend).toBe(17)
@@ -95,8 +146,8 @@ describe('rpg utilities', () => {
   })
 
   it('ranks contributors and derives RPG feats cleanly', () => {
-    const ranked = rankContributors([DEMO_CONTRIBUTORS[2], DEMO_CONTRIBUTORS[0]])
-    expect(ranked[0].username).toBe('kbtale')
+    const ranked = rankContributors([FIXTURE_CONTRIBUTORS[2], FIXTURE_CONTRIBUTORS[0]])
+    expect(ranked[0].username).toBe('alice')
     const feats = deriveFeats(ranked[0], 0)
     expect(feats.some((f) => f.id === 'guild-leader')).toBe(true)
     expect(formatXPNumber(12500)).toBe('12.5k')

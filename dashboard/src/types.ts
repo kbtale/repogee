@@ -34,5 +34,5 @@ export interface ActivityEvent {
 }
 
 export type ViewName = 'landing' | 'setup' | 'leaderboard'
-export type LeaderboardSourceMode = 'authenticated' | 'public' | 'demo'
+export type LeaderboardSourceMode = 'authenticated' | 'public'
 export type ThemeMode = 'dark' | 'light'

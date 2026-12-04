@@ -73,9 +73,7 @@ export function SettingsPanel(props: SettingsPanelProps) {
               <div class="font-montserrat text-xs font-bold text-theme-primary mt-1">
                 {props.mode === 'authenticated'
                   ? 'Connected GitHub App Session'
-                  : props.mode === 'demo'
-                    ? 'Interactive Live Demo'
-                    : 'Public Read-Only Explorer'}
+                  : 'Public Read-Only Explorer'}
               </div>
             </div>
             <span class="badge badge-accent">{props.mode}</span>
