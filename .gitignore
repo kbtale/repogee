@@ -5,4 +5,5 @@
 skills-lock.json
 *.md
 !README.md
+!SCORE.md
 node_modules/

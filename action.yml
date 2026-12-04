@@ -1,11 +1,43 @@
 name: 'Repogee Leaderboard'
-description: 'Gamify repository activity by dynamically updating SCORE.md in the repository root'
+description: 'Gamify GitHub contributions with RPG levels, 27 developer classes, and a stateless SCORE.md leaderboard'
+
+branding:
+  icon: 'award'
+  color: 'red'
+
+inputs:
+  score_path:
+    description: 'Path to the markdown leaderboard file (defaults to SCORE.md or .repogee.yml score_path)'
+    required: false
+    default: 'SCORE.md'
 
 runs:
   using: 'composite'
   steps:
+    - name: Resolve Repogee binary
+      id: resolve_binary
+      shell: bash
+      run: |
+        BIN_PATH="${{ github.action_path }}/repogee-bin"
+        ACTION_REF="${{ github.action_ref }}"
+        ACTION_REPO="${{ github.action_repository }}"
+        if [ "$(uname -s)" = "Linux" ] && [ "$(uname -m)" = "x86_64" ] && [[ "${ACTION_REF}" == v* ]]; then
+          URL="https://github.com/${ACTION_REPO}/releases/download/${ACTION_REF}/repogee-linux-x86_64"
+          echo "Downloading prebuilt Repogee binary from ${URL}..."
+          if curl -fsSL "${URL}" -o "${BIN_PATH}"; then
+            chmod +x "${BIN_PATH}"
+            echo "binary_path=${BIN_PATH}" >> "$GITHUB_OUTPUT"
+            echo "prebuilt=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          echo "Prebuilt binary unavailable for ${ACTION_REF}, falling back to source build."
+        fi
+        echo "binary_path=${{ github.action_path }}/target/release/repogee" >> "$GITHUB_OUTPUT"
+        echo "prebuilt=false" >> "$GITHUB_OUTPUT"
+
     - name: Cache Cargo dependencies
-      uses: actions/cache@v4
+      if: steps.resolve_binary.outputs.prebuilt != 'true'
+      uses: actions/cache@v6
       with:
         path: |
           ~/.cargo/registry/cache
@@ -16,23 +48,37 @@ runs:
         restore-keys: |
           ${{ runner.os }}-cargo-
 
-    - name: Build Repogee
+    - name: Build Repogee from source
+      if: steps.resolve_binary.outputs.prebuilt != 'true'
       shell: bash
       run: cargo build --release --manifest-path "${{ github.action_path }}/Cargo.toml"
 
     - name: Run Repogee
       shell: bash
-      run: '"${{ github.action_path }}/target/release/repogee" --local'
+      env:
+        REPOGEE_SCORE_PATH: ${{ inputs.score_path }}
+      run: '"${{ steps.resolve_binary.outputs.binary_path }}" --local'
 
     - name: Commit and push changes
       shell: bash
+      env:
+        SCORE_PATH: ${{ inputs.score_path }}
       run: |
-        git config --global user.name "repogee-bot"
-        git config --global user.email "repogee-bot@users.noreply.github.com"
-        if [ -f SCORE.md ] && ! git diff --quiet SCORE.md; then
-          git add SCORE.md
-          git commit -m "chore: update leaderboard SCORE.md [skip ci]"
-          git push
+        git config user.name "repogee-bot"
+        git config user.email "repogee-bot@users.noreply.github.com"
+        if [ -f "${SCORE_PATH}" ] && [ -n "$(git status --porcelain -- "${SCORE_PATH}")" ]; then
+          git add "${SCORE_PATH}"
+          git commit -m "chore: update leaderboard ${SCORE_PATH} [skip ci]"
+          for attempt in 1 2 3 4 5; do
+            if git push; then
+              exit 0
+            fi
+            echo "Push conflict on attempt ${attempt}, rebasing and retrying..."
+            git pull --rebase --autostash origin "${GITHUB_REF_NAME}" || exit 1
+            sleep $((attempt * 2))
+          done
+          echo "Failed to push ${SCORE_PATH} after 5 attempts"
+          exit 1
         else
-          echo "No changes to SCORE.md"
+          echo "No changes to ${SCORE_PATH}"
         fi
