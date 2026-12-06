@@ -7,24 +7,64 @@ branding:
 
 inputs:
   score_path:
-    description: 'Path to the markdown leaderboard file (defaults to SCORE.md or .repogee.yml score_path)'
+    description: 'Optional path override for the markdown leaderboard file (defaults to .repogee.yml score_path or SCORE.md)'
     required: false
-    default: 'SCORE.md'
+    default: ''
 
 runs:
   using: 'composite'
   steps:
+    - name: Check fork pull request permissions
+      id: guard
+      shell: bash
+      env:
+        EVENT_NAME: ${{ github.event_name }}
+        HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+        BASE_REPO: ${{ github.repository }}
+      run: |
+        if [ "${EVENT_NAME}" = "pull_request" ] && [ -n "${HEAD_REPO}" ] && [ "${HEAD_REPO}" != "${BASE_REPO}" ]; then
+          echo "Skipping SCORE.md update for read-only fork pull request from ${HEAD_REPO}."
+          echo "skip=true" >> "$GITHUB_OUTPUT"
+        else
+          echo "skip=false" >> "$GITHUB_OUTPUT"
+        fi
+
+    - name: Prepare default branch and diff context
+      id: prepare
+      if: steps.guard.outputs.skip != 'true'
+      shell: bash
+      env:
+        EVENT_NAME: ${{ github.event_name }}
+        DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+      run: |
+        TARGET_BRANCH="${DEFAULT_BRANCH:-main}"
+        DIFF_FILE="${RUNNER_TEMP}/repogee-changed-files.txt"
+        rm -f "${DIFF_FILE}"
+        git fetch --no-tags origin "${TARGET_BRANCH}"
+        if [ "${EVENT_NAME}" = "pull_request" ]; then
+          git diff --name-status "origin/${TARGET_BRANCH}...HEAD" > "${DIFF_FILE}" 2>/dev/null || git diff --name-status "origin/${TARGET_BRANCH}" HEAD > "${DIFF_FILE}" || true
+        fi
+        git checkout -B repogee-sync "origin/${TARGET_BRANCH}"
+        echo "default_branch=${TARGET_BRANCH}" >> "$GITHUB_OUTPUT"
+        if [ -s "${DIFF_FILE}" ]; then
+          echo "changed_files_file=${DIFF_FILE}" >> "$GITHUB_OUTPUT"
+        else
+          echo "changed_files_file=" >> "$GITHUB_OUTPUT"
+        fi
+
     - name: Resolve Repogee binary
       id: resolve_binary
+      if: steps.guard.outputs.skip != 'true'
       shell: bash
       run: |
         BIN_PATH="${{ github.action_path }}/repogee-bin"
         ACTION_REF="${{ github.action_ref }}"
         ACTION_REPO="${{ github.action_repository }}"
         if [ "$(uname -s)" = "Linux" ] && [ "$(uname -m)" = "x86_64" ] && [[ "${ACTION_REF}" == v* ]]; then
-          URL="https://github.com/${ACTION_REPO}/releases/download/${ACTION_REF}/repogee-linux-x86_64"
-          echo "Downloading prebuilt Repogee binary from ${URL}..."
-          if curl -fsSL "${URL}" -o "${BIN_PATH}"; then
+          PRIMARY_URL="https://github.com/${ACTION_REPO}/releases/download/${ACTION_REF}/repogee-linux-x86_64"
+          FALLBACK_URL="https://github.com/${ACTION_REPO}/releases/latest/download/repogee-linux-x86_64"
+          echo "Downloading prebuilt Repogee binary from ${PRIMARY_URL}..."
+          if curl -fsSL "${PRIMARY_URL}" -o "${BIN_PATH}" || curl -fsSL "${FALLBACK_URL}" -o "${BIN_PATH}"; then
             chmod +x "${BIN_PATH}"
             echo "binary_path=${BIN_PATH}" >> "$GITHUB_OUTPUT"
             echo "prebuilt=true" >> "$GITHUB_OUTPUT"
@@ -36,7 +76,7 @@ runs:
         echo "prebuilt=false" >> "$GITHUB_OUTPUT"
 
     - name: Cache Cargo dependencies
-      if: steps.resolve_binary.outputs.prebuilt != 'true'
+      if: steps.guard.outputs.skip != 'true' && steps.resolve_binary.outputs.prebuilt != 'true'
       uses: actions/cache@v6
       with:
         path: |
@@ -49,32 +89,37 @@ runs:
           ${{ runner.os }}-cargo-
 
     - name: Build Repogee from source
-      if: steps.resolve_binary.outputs.prebuilt != 'true'
+      if: steps.guard.outputs.skip != 'true' && steps.resolve_binary.outputs.prebuilt != 'true'
       shell: bash
       run: cargo build --release --manifest-path "${{ github.action_path }}/Cargo.toml"
 
     - name: Run Repogee
+      id: run_repogee
+      if: steps.guard.outputs.skip != 'true'
       shell: bash
       env:
         REPOGEE_SCORE_PATH: ${{ inputs.score_path }}
+        REPOGEE_CHANGED_FILES_FILE: ${{ steps.prepare.outputs.changed_files_file }}
       run: '"${{ steps.resolve_binary.outputs.binary_path }}" --local'
 
     - name: Commit and push changes
+      if: steps.guard.outputs.skip != 'true'
       shell: bash
       env:
-        SCORE_PATH: ${{ inputs.score_path }}
+        SCORE_PATH: ${{ steps.run_repogee.outputs.score_path || inputs.score_path || 'SCORE.md' }}
+        DEFAULT_BRANCH: ${{ steps.prepare.outputs.default_branch }}
       run: |
         git config user.name "repogee-bot"
         git config user.email "repogee-bot@users.noreply.github.com"
         if [ -f "${SCORE_PATH}" ] && [ -n "$(git status --porcelain -- "${SCORE_PATH}")" ]; then
-          git add "${SCORE_PATH}"
-          git commit -m "chore: update leaderboard ${SCORE_PATH} [skip ci]"
+          git add -- "${SCORE_PATH}"
+          git commit -m "chore: update repogee leaderboard [skip ci]"
           for attempt in 1 2 3 4 5; do
-            if git push; then
+            if git push origin "HEAD:${DEFAULT_BRANCH}"; then
               exit 0
             fi
             echo "Push conflict on attempt ${attempt}, rebasing and retrying..."
-            git pull --rebase --autostash origin "${GITHUB_REF_NAME}" || exit 1
+            git pull --rebase --autostash origin "${DEFAULT_BRANCH}" || exit 1
             sleep $((attempt * 2))
           done
           echo "Failed to push ${SCORE_PATH} after 5 attempts"
