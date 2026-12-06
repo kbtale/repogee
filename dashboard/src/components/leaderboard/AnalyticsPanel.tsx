@@ -106,12 +106,12 @@ export function AnalyticsPanel(props: AnalyticsPanelProps) {
   const chartGeometry = createMemo(() => {
     const series = velocitySeries()
     const maxCount = Math.max(...series.map((d) => d.count), 1)
-    const chartW = 720
-    const chartH = 190
+    const chartW = 960
+    const chartH = 220
     const padLeft = 24
     const padRight = 24
-    const padTop = 34
-    const padBottom = 26
+    const padTop = 46
+    const padBottom = 28
     const innerW = chartW - padLeft - padRight
     const innerH = chartH - padTop - padBottom
     const slotW = series.length > 0 ? innerW / series.length : innerW
@@ -251,7 +251,7 @@ export function AnalyticsPanel(props: AnalyticsPanelProps) {
             <div class="relative w-full rounded-2xl border border-theme-borderSub bg-theme-bg p-3 sm:p-4 overflow-x-auto">
               <div class="relative min-w-[540px]">
                 <svg
-                  class="w-full h-52 block"
+                  class="w-full h-auto block"
                   viewBox={`0 0 ${chartGeometry().chartW} ${chartGeometry().chartH}`}
                   role="img"
                   aria-label="14-day repository commit velocity chart"
@@ -345,7 +345,7 @@ export function AnalyticsPanel(props: AnalyticsPanelProps) {
                           class="absolute -translate-x-1/2 -translate-y-full flex items-center gap-1 px-1.5 py-0.5 rounded-full bg-theme-card border border-theme-accent shadow-md"
                           style={{
                             left: `${(pt.cx / chartGeometry().chartW) * 100}%`,
-                            top: `${Math.max(18, (pt.y / chartGeometry().chartH) * 100 - 4)}%`,
+                            top: `${Math.max(14, (pt.y / chartGeometry().chartH) * 100 - 3)}%`,
                           }}
                         >
                           <ContributorAvatar
