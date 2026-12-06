@@ -21,6 +21,8 @@ pub struct Repository {
     pub name: String,
     pub owner: User,
     pub full_name: String,
+    #[serde(default)]
+    pub default_branch: Option<String>,
 }
 
 #[derive(Debug, Clone, Deserialize)]

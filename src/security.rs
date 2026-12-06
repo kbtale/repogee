@@ -375,21 +375,33 @@ pub fn is_bot_account(username: &str, extra_ignored: &[String]) -> bool {
     })
 }
 
-pub fn is_repogee_managed_file(path: &str) -> bool {
-    let normalized = path
-        .replace('\\', "/")
+fn normalize_repo_path(path: &str) -> String {
+    path.replace('\\', "/")
         .trim_start_matches("./")
-        .to_ascii_lowercase();
-    normalized == "score.md" || normalized == ".github/workflows/repogee.yml"
+        .trim_start_matches('/')
+        .to_ascii_lowercase()
 }
 
-pub fn is_repogee_only_push(commits: &[PushCommit]) -> bool {
+pub fn is_repogee_managed_file_for_path(path: &str, score_path: &str) -> bool {
+    let normalized = normalize_repo_path(path);
+    let configured = normalize_repo_path(score_path);
+    normalized == "score.md"
+        || (!configured.is_empty() && normalized == configured)
+        || normalized == ".github/workflows/repogee.yml"
+}
+
+pub fn is_repogee_only_push_for_path(commits: &[PushCommit], score_path: &str) -> bool {
     if commits.is_empty() {
         return true;
     }
+    let configured_lower = normalize_repo_path(score_path);
+    let configured_filename = configured_lower.rsplit('/').next().unwrap_or("score.md");
     let all_skip_ci = commits.iter().all(|c| {
         let lower_msg = c.message.to_ascii_lowercase();
-        lower_msg.contains("[skip ci]") && lower_msg.contains("score.md")
+        (lower_msg.contains("[skip ci]")
+            && (lower_msg.contains("score.md")
+                || lower_msg.contains(&configured_lower)
+                || lower_msg.contains(configured_filename)))
             || lower_msg.contains("update repogee leaderboard")
     });
     if all_skip_ci {
@@ -405,12 +417,17 @@ pub fn is_repogee_only_push(commits: &[PushCommit]) -> bool {
             .chain(commit.removed.iter())
         {
             has_any_file = true;
-            if !is_repogee_managed_file(file) {
+            if !is_repogee_managed_file_for_path(file, score_path) {
                 return false;
             }
         }
     }
     has_any_file
+}
+
+#[cfg(test)]
+pub fn is_repogee_only_push(commits: &[PushCommit]) -> bool {
+    is_repogee_only_push_for_path(commits, "SCORE.md")
 }
 
 pub fn verify_signature(
@@ -548,6 +565,23 @@ mod tests {
             modified: vec!["SCORE.md".to_string()],
         }];
         assert!(!is_repogee_only_push(&real_code));
+
+        let custom_path_only = vec![PushCommit {
+            id: "4".to_string(),
+            message: "chore: update leaderboard docs/LEADERBOARD.md [skip ci]".to_string(),
+            author: CommitAuthor {
+                name: "dev".to_string(),
+                username: Some("dev".to_string()),
+            },
+            added: vec![],
+            removed: vec![],
+            modified: vec!["docs/LEADERBOARD.md".to_string()],
+        }];
+        assert!(is_repogee_only_push_for_path(
+            &custom_path_only,
+            "docs/LEADERBOARD.md"
+        ));
+        assert!(!is_repogee_only_push(&custom_path_only));
     }
 
     #[test]

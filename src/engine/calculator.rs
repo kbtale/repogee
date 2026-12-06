@@ -382,7 +382,16 @@ pub fn calculate_push_xp(event: &PushEvent) -> u32 {
 
 pub fn calculate_push_xp_with_config(event: &PushEvent, config: &RepogeeConfig) -> u32 {
     let mut base_xp = 0;
-    if event.ref_field == "refs/heads/main" || event.ref_field == "refs/heads/master" {
+    let is_default_branch = event
+        .repository
+        .default_branch
+        .as_deref()
+        .filter(|b| !b.is_empty())
+        .is_some_and(|branch| event.ref_field == format!("refs/heads/{}", branch));
+    if is_default_branch
+        || event.ref_field == "refs/heads/main"
+        || event.ref_field == "refs/heads/master"
+    {
         base_xp += config.xp.push_main.unwrap_or(BONUS_DIRECT_COMMIT);
     }
     if event.commits.len() >= 5 {
@@ -411,6 +420,7 @@ mod tests {
             name: "repo1".to_string(),
             owner: sample_user(),
             full_name: "user1/repo1".to_string(),
+            default_branch: None,
         }
     }
 
@@ -508,6 +518,32 @@ mod tests {
                 installation: None,
             };
             assert_eq!(calculate_push_xp(&event), BONUS_BATCH_COMMIT);
+        }
+
+        #[test]
+        fn adds_direct_commit_bonus_for_custom_default_branch() {
+            let mut repo = sample_repo();
+            repo.default_branch = Some("develop".to_string());
+            let commit = PushCommit {
+                id: "123".to_string(),
+                message: "feat: ship on develop".to_string(),
+                author: CommitAuthor {
+                    name: "User One".to_string(),
+                    username: Some("user1".to_string()),
+                },
+                added: vec![],
+                removed: vec![],
+                modified: vec![],
+            };
+            let event = PushEvent {
+                ref_field: "refs/heads/develop".to_string(),
+                forced: false,
+                commits: vec![commit],
+                repository: repo,
+                sender: sample_user(),
+                installation: None,
+            };
+            assert_eq!(calculate_push_xp(&event), BONUS_DIRECT_COMMIT);
         }
     }
 

@@ -54,6 +54,7 @@ pub struct RepogeeConfig {
     pub ignore_bots: bool,
     pub ignore_users: Vec<String>,
     pub level_up_comments: bool,
+    pub public_badges: bool,
     #[serde(default = "default_xp_multiplier")]
     pub xp_multiplier: f64,
     pub xp: XpOverrides,
@@ -67,6 +68,7 @@ impl Default for RepogeeConfig {
             ignore_bots: true,
             ignore_users: Vec::new(),
             level_up_comments: false,
+            public_badges: false,
             xp_multiplier: 1.0,
             xp: XpOverrides::default(),
         }
@@ -263,6 +265,7 @@ ignore_users:
   - release-automation
   - "@mirror-bot"
 level_up_comments: true
+public_badges: true
 xp_multiplier: 1.5
 xp:
   merge_pr: 80
@@ -272,6 +275,7 @@ xp:
         assert_eq!(cfg.mode, TrackingMode::Action);
         assert_eq!(cfg.score_path, "docs/LEADERBOARD.md");
         assert!(cfg.level_up_comments);
+        assert!(cfg.public_badges);
         assert_eq!(cfg.effective_multiplier(), 1.5);
         assert_eq!(cfg.merge_pr_xp(), 80);
         assert_eq!(cfg.approved_review_xp(), 40);
@@ -293,6 +297,7 @@ xp_multiplier: 99.0
         let cfg = parse_config(yaml).unwrap();
         assert_eq!(cfg.score_path, "SCORE.md");
         assert_eq!(cfg.effective_multiplier(), 10.0);
+        assert!(!cfg.public_badges);
         assert!(cfg.should_run_in_mode(TrackingMode::App));
         assert!(cfg.should_run_in_mode(TrackingMode::Action));
     }
