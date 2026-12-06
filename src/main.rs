@@ -28,7 +28,8 @@ use security::{
     OAUTH_STATE_COOKIE_NAME, OAUTH_STATE_TTL_SECS, OAuthStateStore, SESSION_COOKIE_NAME,
     SESSION_TTL_SECS, SessionStore, VerifiedWebhookPayload, WebhookDeliveryCache,
     build_cookie_header, extract_cookie_value, is_bot_account, is_repogee_only_push,
-    validate_repo_slug,
+    issue_signed_oauth_state, open_session_token, seal_session_token, validate_repo_slug,
+    verify_signed_oauth_state,
 };
 use types::{
     CommitCommentEvent, DiscussionCommentEvent, DiscussionEvent, GollumEvent, IssueCommentEvent,
@@ -39,7 +40,9 @@ use types::{
 #[derive(Clone)]
 pub struct AppState {
     pub webhook_secret: String,
+    pub session_secret: String,
     pub app_client: octocrab::Octocrab,
+    pub app_install_url: String,
     pub client_id: String,
     pub client_secret: String,
     pub base_url: String,
@@ -55,11 +58,52 @@ impl AppState {
     }
 }
 
+fn percent_encode_uri(input: &str) -> String {
+    let mut encoded = String::with_capacity(input.len());
+    for byte in input.bytes() {
+        if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.' | b'~') {
+            encoded.push(byte as char);
+        } else {
+            encoded.push_str(&format!("%{:02X}", byte));
+        }
+    }
+    encoded
+}
+
+fn classify_score_write_error(err: &octocrab::Error) -> (StatusCode, String) {
+    if let octocrab::Error::GitHub { source, .. } = err {
+        let code = source.status_code.as_u16();
+        let lower_msg = source.message.to_ascii_lowercase();
+        if code == 403
+            || code == 409
+            || code == 422
+                && (lower_msg.contains("protected")
+                    || lower_msg.contains("rule")
+                    || lower_msg.contains("violation")
+                    || lower_msg.contains("permission"))
+        {
+            return (
+                StatusCode::CONFLICT,
+                "Could not commit SCORE.md because the default branch is protected or blocks app pushes. Add Repogee to your branch protection bypass list or use GitHub Action mode.".to_string(),
+            );
+        }
+    }
+    (
+        StatusCode::INTERNAL_SERVER_ERROR,
+        "Failed to save leaderboard file".to_string(),
+    )
+}
+
 pub(crate) fn extract_caller_token(state: &AppState, headers: &HeaderMap) -> Option<String> {
-    if let Some(session_id) = extract_cookie_value(headers, SESSION_COOKIE_NAME)
-        && let Some(token) = state.sessions.get_token(&session_id)
+    if let Some(cookie_val) = extract_cookie_value(headers, SESSION_COOKIE_NAME)
+        && !state.sessions.is_revoked(&cookie_val)
     {
-        return Some(token);
+        if let Some(token) = open_session_token(&state.session_secret, &cookie_val) {
+            return Some(token);
+        }
+        if let Some(token) = state.sessions.get_token(&cookie_val) {
+            return Some(token);
+        }
     }
 
     headers
@@ -533,10 +577,39 @@ async fn main() {
     let frontend_url = std::env::var("FRONTEND_URL").unwrap_or_else(|_| base_url.clone());
     let dashboard_dist =
         std::env::var("DASHBOARD_DIST_DIR").unwrap_or_else(|_| "dashboard/dist".to_string());
+    let session_secret = std::env::var("SESSION_SECRET")
+        .ok()
+        .filter(|s| !s.trim().is_empty())
+        .or_else(|| {
+            if !client_secret.trim().is_empty() {
+                Some(client_secret.clone())
+            } else {
+                None
+            }
+        })
+        .unwrap_or_else(|| webhook_secret.clone());
+
+    let mut app_install_url = std::env::var("GITHUB_APP_INSTALL_URL")
+        .ok()
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or_else(|| "https://github.com/apps/repogee/installations/new".to_string());
+    if std::env::var("GITHUB_APP_INSTALL_URL")
+        .ok()
+        .filter(|s| !s.trim().is_empty())
+        .is_none()
+        && let Ok(app_info) = app_client
+            .get::<serde_json::Value, _, _>("/app", None::<&()>)
+            .await
+        && let Some(html_url) = app_info.get("html_url").and_then(|v| v.as_str())
+    {
+        app_install_url = format!("{}/installations/new", html_url.trim_end_matches('/'));
+    }
 
     let state = AppState {
         webhook_secret,
+        session_secret,
         app_client,
+        app_install_url,
         client_id,
         client_secret,
         base_url: base_url.clone(),
@@ -628,19 +701,22 @@ async fn login_handler(State(state): State<AppState>) -> Result<Response, (Statu
         ));
     }
 
-    let oauth_state = state.oauth_states.issue().map_err(|e| {
-        error!("Failed to generate OAuth state: {}", e);
-        (
-            StatusCode::INTERNAL_SERVER_ERROR,
-            "Failed to initialize login flow".to_string(),
-        )
-    })?;
+    let oauth_state = issue_signed_oauth_state(&state.session_secret, OAUTH_STATE_TTL_SECS)
+        .map_err(|e| {
+            error!("Failed to generate OAuth state: {}", e);
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Failed to initialize login flow".to_string(),
+            )
+        })?;
 
     let scopes = std::env::var("GITHUB_OAUTH_SCOPES").unwrap_or_else(|_| "read:user".to_string());
-    let encoded_scopes = scopes.replace(':', "%3A").replace(' ', "%20");
+    let encoded_scopes = percent_encode_uri(&scopes);
+    let callback_url = format!("{}/callback", state.base_url.trim_end_matches('/'));
+    let encoded_redirect = percent_encode_uri(&callback_url);
     let url = format!(
-        "https://github.com/login/oauth/authorize?client_id={}&state={}&scope={}",
-        state.client_id, oauth_state, encoded_scopes
+        "https://github.com/login/oauth/authorize?client_id={}&redirect_uri={}&state={}&scope={}",
+        state.client_id, encoded_redirect, oauth_state, encoded_scopes
     );
 
     let state_cookie = build_cookie_header(
@@ -668,6 +744,7 @@ pub struct TokenRequest {
     pub client_id: String,
     pub client_secret: String,
     pub code: String,
+    pub redirect_uri: String,
 }
 
 #[derive(serde::Deserialize)]
@@ -698,8 +775,9 @@ async fn callback_handler(
     };
 
     let cookie_state = extract_cookie_value(&headers, OAUTH_STATE_COOKIE_NAME);
-    if cookie_state.as_deref() != Some(returned_state.as_str())
-        || !state.oauth_states.consume(&returned_state)
+    let valid_signed = verify_signed_oauth_state(&state.session_secret, &returned_state);
+    let valid_stored = state.oauth_states.consume(&returned_state);
+    if cookie_state.as_deref() != Some(returned_state.as_str()) || (!valid_signed && !valid_stored)
     {
         warn!("Rejected OAuth callback with invalid or mismatched CSRF state");
         return redirect_with_cookies(
@@ -708,6 +786,7 @@ async fn callback_handler(
         );
     }
 
+    let callback_url = format!("{}/callback", state.base_url.trim_end_matches('/'));
     let client = reqwest::Client::new();
     let res = client
         .post("https://github.com/login/oauth/access_token")
@@ -716,17 +795,22 @@ async fn callback_handler(
             client_id: state.client_id.clone(),
             client_secret: state.client_secret.clone(),
             code,
+            redirect_uri: callback_url,
         })
         .send()
         .await;
 
     match res {
         Ok(response) => match response.json::<AccessTokenResponse>().await {
-            Ok(token_res) => match state.sessions.create(token_res.access_token) {
-                Ok(session_id) => {
+            Ok(token_res) => match seal_session_token(
+                &state.session_secret,
+                &token_res.access_token,
+                SESSION_TTL_SECS,
+            ) {
+                Ok(sealed_session) => {
                     let session_cookie = build_cookie_header(
                         SESSION_COOKIE_NAME,
-                        &session_id,
+                        &sealed_session,
                         SESSION_TTL_SECS,
                         secure,
                     );
@@ -794,6 +878,7 @@ async fn me_handler(
         "login": user.login,
         "avatar_url": user.avatar_url.to_string(),
         "name": user.name,
+        "app_install_url": state.app_install_url,
     })))
 }
 
@@ -976,14 +1061,13 @@ async fn onboard_handler(
                 false
             };
             if is_404 {
-                let mut install_url =
-                    "https://github.com/apps/repogee/installations/new".to_string();
+                let mut install_url = state.app_install_url.clone();
                 if let Ok(app_info) = app_client
                     .get::<serde_json::Value, _, _>("/app", None::<&()>)
                     .await
                     && let Some(html_url) = app_info.get("html_url").and_then(|v| v.as_str())
                 {
-                    install_url = format!("{}/installations/new", html_url);
+                    install_url = format!("{}/installations/new", html_url.trim_end_matches('/'));
                 }
                 if let Ok(inst_page) = app_client.apps().installations().send().await
                     && let Some(matching_inst) = inst_page
@@ -1143,10 +1227,7 @@ async fn onboard_handler(
 
     if let Err(e) = save_res {
         error!("Failed to save SCORE.md in {}/{}: {}", owner, repo, e);
-        return Err((
-            StatusCode::INTERNAL_SERVER_ERROR,
-            "Failed to save leaderboard file".to_string(),
-        ));
+        return Err(classify_score_write_error(&e));
     }
 
     let selected_mode = payload.mode.as_deref().unwrap_or("app");

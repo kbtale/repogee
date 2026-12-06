@@ -322,10 +322,12 @@ pub async fn fetch_accessible_repos(
     }
 
     let mut installed_repos = std::collections::HashSet::new();
+    let mut installations_endpoint_ok = false;
     if let Ok(inst_res) = octo
         .get::<UserInstallationsResponse, _, _>("/user/installations?per_page=100", None::<&()>)
         .await
     {
+        installations_endpoint_ok = true;
         for inst in inst_res.installations {
             if let Some(inst_id) = inst.get("id").and_then(|id| id.as_u64()) {
                 for page_num in 1..=5 {
@@ -371,7 +373,7 @@ pub async fn fetch_accessible_repos(
             continue;
         }
 
-        let installed = installed_repos.contains(&repo.id);
+        let mut installed = installed_repos.contains(&repo.id);
         let octo = octo.clone();
         let app_client = state.app_client.clone();
         let permit_sem = semaphore.clone();
@@ -382,20 +384,18 @@ pub async fn fetch_accessible_repos(
             let mut contributors_count = None;
 
             if let Some((owner, r_name)) = validate_repo_slug(&repo.full_name) {
-                let reader = if installed {
-                    match app_client
+                let mut reader = octo.clone();
+                if (installed || !installations_endpoint_ok)
+                    && let Ok(inst) = app_client
                         .apps()
                         .get_repository_installation(owner, r_name)
                         .await
-                        .ok()
-                        .and_then(|inst| app_client.installation(inst.id).ok())
-                    {
-                        Some(inst_client) => inst_client,
-                        None => octo.clone(),
+                {
+                    installed = true;
+                    if let Ok(inst_client) = app_client.installation(inst.id) {
+                        reader = inst_client;
                     }
-                } else {
-                    octo.clone()
-                };
+                }
 
                 let cfg = crate::config::fetch_repo_config(&reader, owner, r_name).await;
                 if let Ok((content, Some(_))) = crate::github::state::fetch_score_file_at(

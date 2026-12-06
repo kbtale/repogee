@@ -25,6 +25,9 @@ export default function App() {
   const [theme, setTheme] = createSignal<ThemeMode>('dark')
   const [installModalUrl, setInstallModalUrl] = createSignal<string | null>(null)
   const [installModalRepo, setInstallModalRepo] = createSignal<string | null>(null)
+  const [appInstallUrl, setAppInstallUrl] = createSignal(
+    'https://github.com/apps/repogee/installations/new',
+  )
   const [paletteOpen, setPaletteOpen] = createSignal(false)
 
   const toaster = createToaster()
@@ -157,6 +160,9 @@ export default function App() {
           avatar_url: userData.avatar_url,
           name: userData.name,
         })
+        if (typeof userData.app_install_url === 'string' && userData.app_install_url) {
+          setAppInstallUrl(userData.app_install_url)
+        }
 
         const reposRes = await fetch(`${API_URL}/api/repos`, { credentials: 'include' })
         if (reposRes.ok) {
@@ -209,14 +215,7 @@ export default function App() {
     }
   }
 
-  const handleOnboard = async (repoFullName: string, skipInstalledCheck = false) => {
-    const repoInfo = repos().find((r) => r.full_name === repoFullName)
-    if (!skipInstalledCheck && repoInfo && !repoInfo.installed) {
-      setInstallModalRepo(repoFullName)
-      setInstallModalUrl('https://github.com/apps/repogee/installations/new')
-      return
-    }
-
+  const handleOnboard = async (repoFullName: string) => {
     const res = await fetch(`${API_URL}/api/onboard`, {
       method: 'POST',
       credentials: 'include',
@@ -242,16 +241,16 @@ export default function App() {
       const errText = await res.text()
       try {
         const errJson = JSON.parse(errText)
-        if (errJson.error === 'not_installed' && errJson.install_url) {
+        if (errJson.error === 'not_installed') {
           setInstallModalRepo(repoFullName)
-          setInstallModalUrl(errJson.install_url)
+          setInstallModalUrl(errJson.install_url || appInstallUrl())
           return
         }
       } catch {
-        notify(`Failed to connect repository: ${errText || res.statusText}`)
+        notify(errText || `Failed to connect repository: ${res.statusText}`)
         return
       }
-      notify(`Failed to connect repository: ${errText || res.statusText}`)
+      notify(errText || `Failed to connect repository: ${res.statusText}`)
     }
   }
 
@@ -310,7 +309,7 @@ export default function App() {
       const onFocus = () => {
         clearFocusListener()
         setInstallModalUrl(null)
-        handleOnboard(repoName, true)
+        handleOnboard(repoName)
       }
       const timerId = window.setTimeout(() => {
         window.addEventListener('focus', onFocus)
@@ -327,7 +326,23 @@ export default function App() {
     clearFocusListener()
     setInstallModalUrl(null)
     if (repoName) {
-      handleOnboard(repoName, true)
+      handleOnboard(repoName)
+    }
+  }
+
+  const handleManageAppAccess = () => {
+    window.open(appInstallUrl(), '_blank', 'noopener,noreferrer')
+    clearFocusListener()
+    const onFocus = () => {
+      clearFocusListener()
+      refreshRepos()
+    }
+    const timerId = window.setTimeout(() => {
+      window.addEventListener('focus', onFocus)
+    }, 800)
+    pendingFocusCleanup = () => {
+      window.clearTimeout(timerId)
+      window.removeEventListener('focus', onFocus)
     }
   }
 
@@ -366,6 +381,7 @@ export default function App() {
                       apiUrl={API_URL}
                       onToggleTheme={toggleTheme}
                       onOpenPalette={() => setPaletteOpen(true)}
+                      onManageAppAccess={handleManageAppAccess}
                       onOnboard={(name) => handleOnboard(name)}
                       onOffboard={handleOffboard}
                       onViewLeaderboard={openAuthenticatedRepo}

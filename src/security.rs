@@ -6,7 +6,7 @@ use axum::{
 };
 use chrono::{DateTime, Duration, Utc};
 use hmac::{Hmac, KeyInit, Mac};
-use sha2::Sha256;
+use sha2::{Digest, Sha256};
 use std::collections::HashMap;
 use std::sync::{Arc, RwLock};
 use tracing::{error, warn};
@@ -25,6 +25,142 @@ pub fn generate_random_hex(byte_len: usize) -> Result<String, anyhow::Error> {
     getrandom::fill(&mut bytes)
         .map_err(|e| anyhow::anyhow!("Failed to generate cryptographically random bytes: {}", e))?;
     Ok(hex::encode(bytes))
+}
+
+fn derive_subkey(secret: &str, domain: &str) -> [u8; 32] {
+    let mut hasher = Sha256::new();
+    hasher.update(domain.as_bytes());
+    hasher.update(b":");
+    hasher.update(secret.as_bytes());
+    hasher.finalize().into()
+}
+
+fn xor_keystream(enc_key: &[u8; 32], nonce: &[u8; 16], data: &[u8]) -> Vec<u8> {
+    let mut output = Vec::with_capacity(data.len());
+    let mut counter: u32 = 0;
+    for chunk in data.chunks(32) {
+        let mut hasher = Sha256::new();
+        hasher.update(enc_key);
+        hasher.update(nonce);
+        hasher.update(counter.to_be_bytes());
+        let block = hasher.finalize();
+        for (i, byte) in chunk.iter().enumerate() {
+            output.push(byte ^ block[i]);
+        }
+        counter = counter.wrapping_add(1);
+    }
+    output
+}
+
+fn compute_mac(mac_key: &[u8; 32], message: &[u8]) -> Result<Vec<u8>, anyhow::Error> {
+    let mut mac = HmacSha256::new_from_slice(mac_key)
+        .map_err(|_| anyhow::anyhow!("Failed to initialize HMAC key"))?;
+    mac.update(message);
+    Ok(mac.finalize().into_bytes().to_vec())
+}
+
+fn verify_mac(mac_key: &[u8; 32], message: &[u8], tag: &[u8]) -> bool {
+    let Ok(mut mac) = HmacSha256::new_from_slice(mac_key) else {
+        return false;
+    };
+    mac.update(message);
+    mac.verify_slice(tag).is_ok()
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+struct SealedSessionPayload {
+    t: String,
+    exp: i64,
+}
+
+pub fn seal_session_token(
+    secret: &str,
+    token: &str,
+    ttl_secs: i64,
+) -> Result<String, anyhow::Error> {
+    let mut nonce = [0u8; 16];
+    getrandom::fill(&mut nonce)
+        .map_err(|e| anyhow::anyhow!("Failed to generate session nonce: {}", e))?;
+    let exp = (Utc::now() + Duration::seconds(ttl_secs)).timestamp();
+    let plaintext = serde_json::to_vec(&SealedSessionPayload {
+        t: token.to_string(),
+        exp,
+    })?;
+    let enc_key = derive_subkey(secret, "repogee-session-enc-v1");
+    let mac_key = derive_subkey(secret, "repogee-session-mac-v1");
+    let ciphertext = xor_keystream(&enc_key, &nonce, &plaintext);
+    let body = format!("v1.{}.{}", hex::encode(nonce), hex::encode(&ciphertext));
+    let tag = compute_mac(&mac_key, body.as_bytes())?;
+    Ok(format!("{}.{}", body, hex::encode(tag)))
+}
+
+pub fn open_session_token(secret: &str, sealed: &str) -> Option<String> {
+    let mut parts = sealed.split('.');
+    let version = parts.next()?;
+    let nonce_hex = parts.next()?;
+    let cipher_hex = parts.next()?;
+    let tag_hex = parts.next()?;
+    if version != "v1" || parts.next().is_some() {
+        return None;
+    }
+
+    let body = format!("v1.{}.{}", nonce_hex, cipher_hex);
+    let tag = hex::decode(tag_hex).ok()?;
+    let mac_key = derive_subkey(secret, "repogee-session-mac-v1");
+    if !verify_mac(&mac_key, body.as_bytes(), &tag) {
+        return None;
+    }
+
+    let nonce_bytes = hex::decode(nonce_hex).ok()?;
+    let nonce: [u8; 16] = nonce_bytes.try_into().ok()?;
+    let ciphertext = hex::decode(cipher_hex).ok()?;
+    let enc_key = derive_subkey(secret, "repogee-session-enc-v1");
+    let plaintext = xor_keystream(&enc_key, &nonce, &ciphertext);
+    let payload: SealedSessionPayload = serde_json::from_slice(&plaintext).ok()?;
+    if payload.exp <= Utc::now().timestamp() || payload.t.is_empty() {
+        return None;
+    }
+    Some(payload.t)
+}
+
+pub fn issue_signed_oauth_state(secret: &str, ttl_secs: i64) -> Result<String, anyhow::Error> {
+    let nonce = generate_random_hex(16)?;
+    let exp = (Utc::now() + Duration::seconds(ttl_secs)).timestamp();
+    let body = format!("v1.{}.{}", nonce, exp);
+    let mac_key = derive_subkey(secret, "repogee-oauth-state-v1");
+    let tag = compute_mac(&mac_key, body.as_bytes())?;
+    Ok(format!("{}.{}", body, hex::encode(tag)))
+}
+
+pub fn verify_signed_oauth_state(secret: &str, state: &str) -> bool {
+    let mut parts = state.split('.');
+    let Some(version) = parts.next() else {
+        return false;
+    };
+    let Some(nonce) = parts.next() else {
+        return false;
+    };
+    let Some(exp_str) = parts.next() else {
+        return false;
+    };
+    let Some(tag_hex) = parts.next() else {
+        return false;
+    };
+    if version != "v1" || nonce.len() != 32 || parts.next().is_some() {
+        return false;
+    }
+    let Ok(exp) = exp_str.parse::<i64>() else {
+        return false;
+    };
+    if exp <= Utc::now().timestamp() {
+        return false;
+    }
+    let Ok(tag) = hex::decode(tag_hex) else {
+        return false;
+    };
+    let body = format!("v1.{}.{}", nonce, exp_str);
+    let mac_key = derive_subkey(secret, "repogee-oauth-state-v1");
+    verify_mac(&mac_key, body.as_bytes(), &tag)
 }
 
 #[derive(Clone, Default)]
@@ -72,6 +208,7 @@ struct SessionEntry {
 #[derive(Clone, Default)]
 pub struct SessionStore {
     inner: Arc<RwLock<HashMap<String, SessionEntry>>>,
+    revoked: Arc<RwLock<HashMap<String, DateTime<Utc>>>>,
 }
 
 impl SessionStore {
@@ -113,6 +250,26 @@ impl SessionStore {
         if let Ok(mut map) = self.inner.write() {
             map.remove(session_id);
         }
+        if let Ok(mut revoked) = self.revoked.write() {
+            let now = Utc::now();
+            revoked.retain(|_, exp| *exp > now);
+            let mut hasher = Sha256::new();
+            hasher.update(session_id.as_bytes());
+            revoked.insert(
+                hex::encode(hasher.finalize()),
+                now + Duration::seconds(SESSION_TTL_SECS),
+            );
+        }
+    }
+
+    pub fn is_revoked(&self, session_value: &str) -> bool {
+        let Ok(revoked) = self.revoked.read() else {
+            return false;
+        };
+        let mut hasher = Sha256::new();
+        hasher.update(session_value.as_bytes());
+        let digest = hex::encode(hasher.finalize());
+        revoked.get(&digest).is_some_and(|exp| *exp > Utc::now())
     }
 }
 
@@ -452,5 +609,40 @@ mod tests {
         assert!(header.contains("HttpOnly"));
         assert!(header.contains("SameSite=Lax"));
         assert!(header.contains("Secure"));
+    }
+
+    #[test]
+    fn seals_and_opens_stateless_session_tokens_and_rejects_tampering() {
+        let secret = "test-session-secret";
+        let sealed = seal_session_token(secret, "ghu_example_token_12345", 3600).unwrap();
+        assert!(!sealed.contains("ghu_example_token_12345"));
+        assert_eq!(
+            open_session_token(secret, &sealed).as_deref(),
+            Some("ghu_example_token_12345")
+        );
+        assert_eq!(open_session_token("wrong-secret", &sealed), None);
+
+        let mut tampered = sealed.clone();
+        tampered.pop();
+        tampered.push(if sealed.ends_with('0') { '1' } else { '0' });
+        assert_eq!(open_session_token(secret, &tampered), None);
+
+        let expired = seal_session_token(secret, "ghu_expired", -10).unwrap();
+        assert_eq!(open_session_token(secret, &expired), None);
+    }
+
+    #[test]
+    fn issues_and_verifies_stateless_signed_oauth_state() {
+        let secret = "oauth-signing-secret";
+        let state = issue_signed_oauth_state(secret, 600).unwrap();
+        assert!(verify_signed_oauth_state(secret, &state));
+        assert!(!verify_signed_oauth_state("other-secret", &state));
+        assert!(!verify_signed_oauth_state(
+            secret,
+            "v1.bad.9999999999.deadbeef"
+        ));
+
+        let expired = issue_signed_oauth_state(secret, -5).unwrap();
+        assert!(!verify_signed_oauth_state(secret, &expired));
     }
 }
