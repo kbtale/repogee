@@ -97,6 +97,13 @@ impl FuturisticClass {
         }
     }
 
+    pub fn is_utility_class(&self) -> bool {
+        matches!(
+            self,
+            Self::Chronicler | Self::CodeSanitarian | Self::CodecKeeper
+        )
+    }
+
     pub fn from_str(s: &str) -> Option<Self> {
         match s.trim() {
             "Systems Engineer" => Some(Self::SystemsEngineer),
@@ -137,8 +144,45 @@ impl std::fmt::Display for FuturisticClass {
     }
 }
 
+pub fn classify_primary_language(language: &str) -> Option<(FuturisticClass, String)> {
+    let (class, lang_label) = match language.trim().to_ascii_lowercase().as_str() {
+        "rust" => (FuturisticClass::SystemsEngineer, "Rust"),
+        "go" => (FuturisticClass::SystemsEngineer, "Go"),
+        "c" => (FuturisticClass::SystemsEngineer, "C"),
+        "c++" => (FuturisticClass::SystemsEngineer, "C++"),
+        "zig" => (FuturisticClass::SystemsEngineer, "Zig"),
+        "typescript" => (FuturisticClass::FrontendArtisan, "TypeScript"),
+        "javascript" => (FuturisticClass::FrontendArtisan, "JavaScript"),
+        "vue" => (FuturisticClass::FrontendArtisan, "Vue"),
+        "svelte" => (FuturisticClass::FrontendArtisan, "Svelte"),
+        "html" => (FuturisticClass::FrontendArtisan, "HTML"),
+        "css" | "scss" | "sass" => (FuturisticClass::StyleSculptor, "CSS"),
+        "python" | "jupyter notebook" => (FuturisticClass::DataAlchemist, "Python"),
+        "r" => (FuturisticClass::DataAlchemist, "R"),
+        "julia" => (FuturisticClass::DataAlchemist, "Julia"),
+        "java" => (FuturisticClass::BackendDeveloper, "Java"),
+        "c#" => (FuturisticClass::BackendDeveloper, "C#"),
+        "kotlin" => (FuturisticClass::BackendDeveloper, "Kotlin"),
+        "php" => (FuturisticClass::BackendDeveloper, "PHP"),
+        "ruby" => (FuturisticClass::BackendDeveloper, "Ruby"),
+        "scala" => (FuturisticClass::BackendDeveloper, "Scala"),
+        "swift" => (FuturisticClass::MobileDeveloper, "Swift"),
+        "dart" => (FuturisticClass::MobileDeveloper, "Flutter Dart"),
+        "elixir" => (FuturisticClass::DeclarativeMathematician, "Elixir"),
+        "haskell" => (FuturisticClass::DeclarativeMathematician, "Haskell"),
+        "clojure" => (FuturisticClass::DeclarativeMathematician, "Clojure"),
+        "ocaml" => (FuturisticClass::DeclarativeMathematician, "OCaml"),
+        "shell" | "dockerfile" | "makefile" => (FuturisticClass::DevOpsEngineer, "DevOps"),
+        "hcl" | "nix" => (FuturisticClass::IaCArchitect, "Terraform"),
+        "cuda" | "glsl" | "wgsl" => (FuturisticClass::ComputeArchitect, "GPU"),
+        "sql" | "plpgsql" => (FuturisticClass::DatabaseAdministrator, "SQL"),
+        _ => return None,
+    };
+    Some((class, format!("{} {}", lang_label, class.role_suffix())))
+}
+
 pub fn classify_file(path: &str) -> Option<(FuturisticClass, &'static str)> {
-    let lower_path = path.to_lowercase();
+    let lower_path = path.replace('\\', "/").to_lowercase();
 
     let path_buf = std::path::Path::new(&lower_path);
     let filename = path_buf
@@ -146,7 +190,9 @@ pub fn classify_file(path: &str) -> Option<(FuturisticClass, &'static str)> {
         .and_then(|f| f.to_str())
         .unwrap_or(&lower_path);
 
-    if filename == ".gitignore"
+    if lower_path.starts_with(".settings/")
+        || lower_path.contains("/.settings/")
+        || filename == ".gitignore"
         || filename == ".gitattributes"
         || filename == ".gitmodules"
         || filename == ".gitkeep"
@@ -264,13 +310,11 @@ pub fn classify_file(path: &str) -> Option<(FuturisticClass, &'static str)> {
         || filename.starts_with(".sdkmanrc")
         || filename.starts_with(".tool-versions")
         || filename.starts_with(".terraform-version")
-        || filename.starts_with(".settings/")
     {
         return Some((FuturisticClass::CodeSanitarian, "Git/Linter"));
     }
 
-    let is_workflow =
-        lower_path.contains(".github/workflows") || lower_path.contains(".github\\workflows");
+    let is_workflow = lower_path.contains(".github/workflows");
     if is_workflow
         || filename == "dockerfile"
         || filename == "containerfile"
@@ -328,6 +372,14 @@ pub fn classify_file(path: &str) -> Option<(FuturisticClass, &'static str)> {
         || filename.starts_with("readme")
     {
         return Some((FuturisticClass::Chronicler, "Readme/License"));
+    }
+
+    if filename.ends_with(".d.ts") {
+        return Some((FuturisticClass::FrontendArtisan, "TypeScript"));
+    }
+
+    if filename.ends_with(".blade.php") {
+        return Some((FuturisticClass::FrontendArtisan, "Template"));
     }
 
     if let Some(ext) = filename.split('.').next_back() {
@@ -401,6 +453,7 @@ pub fn classify_file(path: &str) -> Option<(FuturisticClass, &'static str)> {
             "groovy" | "gvy" => Some((FuturisticClass::BackendDeveloper, "Groovy")),
             "scala" | "sc" | "sbt" => Some((FuturisticClass::BackendDeveloper, "Scala")),
             "cfm" | "cfc" | "cfml" => Some((FuturisticClass::BackendDeveloper, "ColdFusion")),
+            "rb" => Some((FuturisticClass::BackendDeveloper, "Ruby")),
 
             "hs" | "lhs" | "cabal" => Some((FuturisticClass::DeclarativeMathematician, "Haskell")),
             "lisp" | "lsp" | "scm" | "ss" | "sps" | "rkt" | "rktd" | "rktl" | "r6rs" => {
@@ -422,7 +475,7 @@ pub fn classify_file(path: &str) -> Option<(FuturisticClass, &'static str)> {
             "roc" => Some((FuturisticClass::DeclarativeMathematician, "Roc")),
             "elm" => Some((FuturisticClass::DeclarativeMathematician, "Elm")),
 
-            "pl" | "pro" | "prolog" | "P" => Some((FuturisticClass::LogicInquisitor, "Prolog")),
+            "pl" | "pro" | "prolog" => Some((FuturisticClass::LogicInquisitor, "Prolog")),
             "agda" => Some((FuturisticClass::LogicInquisitor, "Agda")),
             "idr" => Some((FuturisticClass::LogicInquisitor, "Idris")),
 
@@ -430,16 +483,14 @@ pub fn classify_file(path: &str) -> Option<(FuturisticClass, &'static str)> {
                 Some((FuturisticClass::FrontendArtisan, "HTML"))
             }
             "js" | "mjs" | "cjs" => Some((FuturisticClass::FrontendArtisan, "JavaScript")),
-            "ts" | "d.ts" | "cts" | "flow" => {
-                Some((FuturisticClass::FrontendArtisan, "TypeScript"))
-            }
+            "ts" | "cts" | "mts" | "flow" => Some((FuturisticClass::FrontendArtisan, "TypeScript")),
             "jsx" | "tsx" => Some((FuturisticClass::FrontendArtisan, "React/TSX")),
             "vue" => Some((FuturisticClass::FrontendArtisan, "Vue")),
             "svelte" => Some((FuturisticClass::FrontendArtisan, "Svelte")),
             "astro" => Some((FuturisticClass::FrontendArtisan, "Astro")),
             "wasm" | "wat" => Some((FuturisticClass::FrontendArtisan, "WebAssembly")),
             "njk" | "liquid" | "hbs" | "mustache" | "ejs" | "pug" | "jade" | "haml" | "slim"
-            | "twig" | "blade.php" | "volt" | "solid" | "mst" | "tmpl" => {
+            | "twig" | "volt" | "solid" | "mst" | "tmpl" => {
                 Some((FuturisticClass::FrontendArtisan, "Template"))
             }
 
@@ -453,7 +504,7 @@ pub fn classify_file(path: &str) -> Option<(FuturisticClass, &'static str)> {
                 Some((FuturisticClass::DataAlchemist, "Python"))
             }
             "ipynb" => Some((FuturisticClass::DataAlchemist, "Jupyter")),
-            "r" | "R" | "RData" | "rda" | "rds" | "Rmd" | "Rnw" => {
+            "r" | "rdata" | "rda" | "rds" | "rmd" | "rnw" => {
                 Some((FuturisticClass::DataAlchemist, "R"))
             }
             "jl" => Some((FuturisticClass::DataAlchemist, "Julia")),
@@ -576,8 +627,8 @@ pub fn classify_dominant_class(files: &[String]) -> Option<(FuturisticClass, Str
         return None;
     }
 
-    let mut class_counts = HashMap::new();
-    let mut suffix_counts = HashMap::new();
+    let mut class_counts: HashMap<FuturisticClass, usize> = HashMap::new();
+    let mut suffix_counts: HashMap<(FuturisticClass, String), usize> = HashMap::new();
 
     for file in files {
         if let Some((class, lang_name)) = classify_file(file) {
@@ -592,39 +643,82 @@ pub fn classify_dominant_class(files: &[String]) -> Option<(FuturisticClass, Str
         return None;
     }
 
-    let dominant_class = class_counts
+    let mut ranked_classes: Vec<(FuturisticClass, usize)> = class_counts.into_iter().collect();
+    ranked_classes.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.as_str().cmp(b.0.as_str())));
+    let dominant_class = ranked_classes.first()?.0;
+
+    let mut ranked_langs: Vec<(String, usize)> = suffix_counts
         .into_iter()
-        .max_by_key(|&(_, count)| count)
-        .map(|(class, _)| class)?;
+        .filter_map(|((class, lang), count)| (class == dominant_class).then_some((lang, count)))
+        .collect();
+    ranked_langs.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
 
-    let mut best_lang = None;
-    let mut max_lang_count = 0;
-
-    for ((class, lang), count) in suffix_counts {
-        if class == dominant_class && count > max_lang_count {
-            max_lang_count = count;
-            best_lang = Some(lang);
-        }
-    }
-
-    let lang_str = best_lang.unwrap_or_else(|| {
-        for file in files {
-            if classify_file(file).map(|(c, _)| c) == Some(dominant_class) {
-                let ext = file
-                    .split('.')
-                    .next_back()
-                    .unwrap_or("")
-                    .trim()
-                    .to_uppercase();
-                if !ext.is_empty() {
-                    return ext;
-                }
-            }
-        }
-        "General".to_string()
-    });
+    let lang_str = ranked_langs
+        .first()
+        .map(|(lang, _)| lang.clone())
+        .unwrap_or_else(|| "General".to_string());
 
     let subclass = format!("{} {}", lang_str, dominant_class.role_suffix());
 
     Some((dominant_class, subclass))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn classifies_nested_settings_and_multi_dot_extensions() {
+        assert_eq!(
+            classify_file(".settings/org.eclipse.jdt.core.prefs"),
+            Some((FuturisticClass::CodeSanitarian, "Git/Linter"))
+        );
+        assert_eq!(
+            classify_file("types/index.d.ts"),
+            Some((FuturisticClass::FrontendArtisan, "TypeScript"))
+        );
+        assert_eq!(
+            classify_file("resources/views/home.blade.php"),
+            Some((FuturisticClass::FrontendArtisan, "Template"))
+        );
+        assert_eq!(
+            classify_file("analysis/report.Rmd"),
+            Some((FuturisticClass::DataAlchemist, "R"))
+        );
+    }
+
+    #[test]
+    fn breaks_equal_count_ties_deterministically() {
+        let files = vec!["src/main.rs".to_string(), "web/app.ts".to_string()];
+        let first = classify_dominant_class(&files);
+        for _ in 0..25 {
+            assert_eq!(classify_dominant_class(&files), first);
+        }
+        assert_eq!(
+            first,
+            Some((
+                FuturisticClass::FrontendArtisan,
+                "TypeScript Sculptor".to_string()
+            ))
+        );
+    }
+
+    #[test]
+    fn maps_primary_github_languages_to_rpg_classes() {
+        assert_eq!(
+            classify_primary_language("Rust"),
+            Some((
+                FuturisticClass::SystemsEngineer,
+                "Rust Vanguard".to_string()
+            ))
+        );
+        assert_eq!(
+            classify_primary_language("TypeScript"),
+            Some((
+                FuturisticClass::FrontendArtisan,
+                "TypeScript Sculptor".to_string()
+            ))
+        );
+        assert_eq!(classify_primary_language("UnknownLang"), None);
+    }
 }

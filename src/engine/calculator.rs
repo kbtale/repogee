@@ -1,11 +1,13 @@
+use crate::config::RepogeeConfig;
 use crate::engine::constants::*;
+use crate::engine::utils::clean_title;
 use crate::types::{
     ChangedFile, IssueCommentEvent, IssuesEvent, PullRequestEvent, PullRequestReviewEvent,
     PushEvent,
 };
 use chrono::{DateTime, Utc};
 
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StreakTier {
     None,
     Tier1,
@@ -27,8 +29,12 @@ pub fn calculate_streak_tier(last_active: Option<DateTime<Utc>>) -> StreakTier {
         return StreakTier::None;
     };
 
-    let hours = (Utc::now() - last_active).num_hours();
+    let elapsed = Utc::now() - last_active;
+    if elapsed.num_seconds() < 0 {
+        return StreakTier::None;
+    }
 
+    let hours = elapsed.num_hours();
     if hours < STREAK_TIER_1_HOURS {
         StreakTier::Tier1
     } else if hours < STREAK_TIER_2_HOURS {
@@ -43,6 +49,13 @@ fn apply_streak_multiplier(base_xp: u32, streak: StreakTier) -> u32 {
         return base_xp;
     }
     base_xp + ((base_xp as f64) * streak.multiplier()).round() as u32
+}
+
+pub fn apply_xp_multiplier(xp: u32, multiplier: f64) -> u32 {
+    if xp == 0 {
+        return 0;
+    }
+    ((xp as f64) * multiplier).round().max(1.0) as u32
 }
 
 pub fn calculate_level(total_xp: u32) -> u32 {
@@ -92,15 +105,35 @@ fn is_source_file(filename: &str) -> bool {
             | "r"
             | "dart"
             | "scala"
+            | "zig"
+            | "ex"
+            | "exs"
+    )
+}
+
+fn is_documentation_file(filename: &str) -> bool {
+    let lower = filename.to_lowercase();
+    let ext = lower.split('.').next_back().unwrap_or("");
+    matches!(
+        ext,
+        "md" | "markdown" | "mdx" | "txt" | "rst" | "tex" | "adoc"
     )
 }
 
 fn is_doc_config_file(filename: &str) -> bool {
+    if is_documentation_file(filename) {
+        return true;
+    }
     let lower = filename.to_lowercase();
     let ext = lower.split('.').next_back().unwrap_or("");
-    matches!(ext, "json" | "yaml" | "yml" | "toml" | "xml" | "md" | "txt")
+    matches!(ext, "json" | "yaml" | "yml" | "toml" | "xml")
 }
 
+fn is_added_status(status: &str) -> bool {
+    status.eq_ignore_ascii_case("added")
+}
+
+#[cfg(test)]
 pub fn calculate_pr_xp(
     event: &PullRequestEvent,
     changed_files: &[ChangedFile],
@@ -108,21 +141,45 @@ pub fn calculate_pr_xp(
     pr_title: &str,
     streak: StreakTier,
 ) -> u32 {
+    calculate_pr_xp_with_config(
+        event,
+        changed_files,
+        pr_body,
+        pr_title,
+        streak,
+        &RepogeeConfig::default(),
+    )
+}
+
+pub fn calculate_pr_xp_with_config(
+    event: &PullRequestEvent,
+    changed_files: &[ChangedFile],
+    pr_body: &str,
+    pr_title: &str,
+    streak: StreakTier,
+    config: &RepogeeConfig,
+) -> u32 {
     let mut base_xp = 0;
 
     if event.action == "opened" {
-        base_xp += XP_OPEN_PR;
+        base_xp += config.open_pr_xp();
     } else if event.action == "assigned" {
         base_xp += XP_TASK_ASSIGNED;
     } else if event.action == "review_requested" {
         base_xp += XP_REVIEW_REQUESTED;
     } else if event.action == "closed" && event.pull_request.merged.unwrap_or(false) {
-        base_xp += XP_MERGE_PR;
+        base_xp += config.merge_pr_xp();
 
         let additions = event.pull_request.additions.unwrap_or(0);
         let deletions = event.pull_request.deletions.unwrap_or(0);
-        if additions + deletions > 150 {
+        let total_lines = additions + deletions;
+
+        if total_lines > 500 {
+            base_xp += BONUS_COLOSSAL_CONTRIBUTION;
+        } else if total_lines > 150 {
             base_xp += BONUS_HEAVY_LIFTER;
+        } else if total_lines <= 3 && total_lines > 0 {
+            base_xp += BONUS_PRECISION_STRIKE;
         }
 
         if deletions > additions {
@@ -137,13 +194,13 @@ pub fn calculate_pr_xp(
             base_xp += BONUS_PROTOCOL;
         }
 
-        let has_new_files = changed_files.iter().any(|f| f.status == "added");
+        let has_new_files = changed_files.iter().any(|f| is_added_status(&f.status));
         if has_new_files {
             base_xp += BONUS_ARCHITECT;
         }
 
-        let lower_title = crate::engine::utils::clean_title(pr_title);
-        let lower_body = crate::engine::utils::clean_title(pr_body);
+        let lower_title = clean_title(pr_title);
+        let lower_body = clean_title(pr_body);
         if lower_title.contains("conflict")
             || lower_body.contains("conflict")
             || lower_title.contains("merge branch")
@@ -159,24 +216,15 @@ pub fn calculate_pr_xp(
             base_xp += XP_LINK_ISSUE_TO_PR;
         }
 
-        let refactor_wizard =
-            changed_files.len() > 5 && !changed_files.iter().any(|f| f.status == "added");
+        let refactor_wizard = changed_files.len() > 5 && !has_new_files;
         if refactor_wizard {
             base_xp += BONUS_REFACTORING_WIZARD;
         }
 
-        if additions + deletions <= 3 && additions + deletions > 0 {
-            base_xp += BONUS_PRECISION_STRIKE;
-        }
-
-        if additions + deletions > 500 {
-            base_xp += BONUS_COLOSSAL_CONTRIBUTION;
-        }
-
-        let doc_evangelist = changed_files
-            .iter()
-            .all(|f| is_doc_config_file(&f.filename))
-            && !changed_files.is_empty();
+        let doc_evangelist = !changed_files.is_empty()
+            && changed_files
+                .iter()
+                .all(|f| is_documentation_file(&f.filename));
         if doc_evangelist {
             base_xp += BONUS_DOC_EVANGELIST;
         }
@@ -187,10 +235,11 @@ pub fn calculate_pr_xp(
         ) {
             (Some(c), Some(m)) => {
                 if let (Ok(c_dt), Ok(m_dt)) = (
-                    chrono::DateTime::parse_from_rfc3339(c),
-                    chrono::DateTime::parse_from_rfc3339(m),
+                    DateTime::parse_from_rfc3339(c),
+                    DateTime::parse_from_rfc3339(m),
                 ) {
-                    (m_dt - c_dt).num_hours() < 2
+                    let minutes = (m_dt - c_dt).num_minutes();
+                    (0..120).contains(&minutes)
                 } else {
                     false
                 }
@@ -202,70 +251,91 @@ pub fn calculate_pr_xp(
         }
     }
 
-    apply_streak_multiplier(base_xp, streak)
+    let with_streak = apply_streak_multiplier(base_xp, streak);
+    apply_xp_multiplier(with_streak, config.effective_multiplier())
 }
 
+#[cfg(test)]
 pub fn calculate_issue_xp(event: &IssuesEvent, streak: StreakTier) -> u32 {
+    calculate_issue_xp_with_config(event, streak, &RepogeeConfig::default())
+}
+
+pub fn calculate_issue_xp_with_config(
+    event: &IssuesEvent,
+    streak: StreakTier,
+    config: &RepogeeConfig,
+) -> u32 {
     let mut base_xp = 0;
 
     if event.action == "opened" {
-        let body_len = event.issue.body.as_deref().unwrap_or("").len();
+        let body_len = event.issue.body.as_deref().unwrap_or("").trim().len();
         if body_len > 500 {
             base_xp += BONUS_EPIC_ISSUE;
         } else if body_len >= 100 {
-            base_xp += XP_OPEN_DETAILED_ISSUE;
+            base_xp += config.open_detailed_issue_xp();
         } else {
-            base_xp += 10;
+            base_xp += config.open_issue_xp();
         }
     } else if event.action == "assigned" {
         base_xp += XP_TASK_ASSIGNED;
     } else if event.action == "closed" && event.issue.state_reason.as_deref() == Some("completed") {
-        base_xp += XP_CLOSE_ISSUE;
+        base_xp += config.close_issue_xp();
 
         let has_bug_label = event
             .issue
             .labels
             .iter()
-            .any(|l| l.name.to_lowercase() == "bug");
+            .any(|l| l.name.eq_ignore_ascii_case("bug"));
         if has_bug_label {
             base_xp += BONUS_SQUASHER;
         }
     }
 
-    apply_streak_multiplier(base_xp, streak)
+    let with_streak = apply_streak_multiplier(base_xp, streak);
+    apply_xp_multiplier(with_streak, config.effective_multiplier())
 }
 
-pub fn calculate_review_xp(event: &PullRequestReviewEvent, streak: StreakTier) -> u32 {
+pub fn calculate_review_xp_with_config(
+    event: &PullRequestReviewEvent,
+    streak: StreakTier,
+    config: &RepogeeConfig,
+) -> u32 {
     let mut base_xp = 0;
     if event.action == "submitted" {
-        if event.review.state == "approved" {
-            base_xp += XP_SUBMIT_APPROVED_REVIEW;
-        } else if event.review.state == "changes_requested" {
-            let body_len = event.review.body.as_deref().unwrap_or("").len();
+        if event.review.state.eq_ignore_ascii_case("approved") {
+            base_xp += config.approved_review_xp();
+        } else if event.review.state.eq_ignore_ascii_case("changes_requested") {
+            let body_len = event.review.body.as_deref().unwrap_or("").trim().len();
             if body_len > 150 {
                 base_xp += BONUS_THOROUGH_MENTOR;
             }
         }
     }
-    apply_streak_multiplier(base_xp, streak)
+    let with_streak = apply_streak_multiplier(base_xp, streak);
+    apply_xp_multiplier(with_streak, config.effective_multiplier())
 }
 
-pub fn calculate_comment_xp(event: &IssueCommentEvent, streak: StreakTier) -> u32 {
+pub fn calculate_comment_xp_with_config(
+    event: &IssueCommentEvent,
+    streak: StreakTier,
+    config: &RepogeeConfig,
+) -> u32 {
     let base_xp = if event.action == "created" {
-        XP_COMMENT_ACTIVE_ISSUE
+        config.comment_xp()
     } else {
         0
     };
-    apply_streak_multiplier(base_xp, streak)
+    let with_streak = apply_streak_multiplier(base_xp, streak);
+    apply_xp_multiplier(with_streak, config.effective_multiplier())
 }
 
-pub fn calculate_wiki_xp() -> u32 {
-    XP_WIKI_UPDATE
+pub fn calculate_wiki_xp_with_config(config: &RepogeeConfig) -> u32 {
+    apply_xp_multiplier(config.wiki_xp(), config.effective_multiplier())
 }
 
-pub fn calculate_release_xp(action: &str) -> u32 {
+pub fn calculate_release_xp_with_config(action: &str, config: &RepogeeConfig) -> u32 {
     if action == "published" {
-        XP_PUBLISH_RELEASE
+        apply_xp_multiplier(config.release_xp(), config.effective_multiplier())
     } else {
         0
     }
@@ -305,24 +375,44 @@ pub fn calculate_commit_comment_xp(action: &str) -> u32 {
     }
 }
 
+#[cfg(test)]
 pub fn calculate_push_xp(event: &PushEvent) -> u32 {
+    calculate_push_xp_with_config(event, &RepogeeConfig::default())
+}
+
+pub fn calculate_push_xp_with_config(event: &PushEvent, config: &RepogeeConfig) -> u32 {
     let mut base_xp = 0;
     if event.ref_field == "refs/heads/main" || event.ref_field == "refs/heads/master" {
-        base_xp += BONUS_DIRECT_COMMIT;
+        base_xp += config.xp.push_main.unwrap_or(BONUS_DIRECT_COMMIT);
     }
     if event.commits.len() >= 5 {
         base_xp += BONUS_BATCH_COMMIT;
     }
-    base_xp
+    apply_xp_multiplier(base_xp, config.effective_multiplier())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::config::XpOverrides;
     use crate::types::{
         CommitAuthor, Issue, IssuesEvent, PullRequest, PullRequestEvent, PushCommit, PushEvent,
         Repository, User,
     };
+
+    fn sample_user() -> User {
+        User {
+            login: "user1".to_string(),
+        }
+    }
+
+    fn sample_repo() -> Repository {
+        Repository {
+            name: "repo1".to_string(),
+            owner: sample_user(),
+            full_name: "user1/repo1".to_string(),
+        }
+    }
 
     mod calculate_level {
         use super::*;
@@ -348,14 +438,6 @@ mod tests {
 
         #[test]
         fn returns_zero_for_non_main_branch_single_commit() {
-            let user = User {
-                login: "user1".to_string(),
-            };
-            let repo = Repository {
-                name: "repo1".to_string(),
-                owner: user.clone(),
-                full_name: "user1/repo1".to_string(),
-            };
             let commit = PushCommit {
                 id: "123".to_string(),
                 message: "feat: something".to_string(),
@@ -371,8 +453,8 @@ mod tests {
                 ref_field: "refs/heads/feature".to_string(),
                 forced: false,
                 commits: vec![commit],
-                repository: repo,
-                sender: user,
+                repository: sample_repo(),
+                sender: sample_user(),
                 installation: None,
             };
             assert_eq!(calculate_push_xp(&event), 0);
@@ -380,14 +462,6 @@ mod tests {
 
         #[test]
         fn adds_direct_commit_bonus_when_pushed_to_main() {
-            let user = User {
-                login: "user1".to_string(),
-            };
-            let repo = Repository {
-                name: "repo1".to_string(),
-                owner: user.clone(),
-                full_name: "user1/repo1".to_string(),
-            };
             let commit = PushCommit {
                 id: "123".to_string(),
                 message: "feat: something".to_string(),
@@ -403,8 +477,8 @@ mod tests {
                 ref_field: "refs/heads/main".to_string(),
                 forced: false,
                 commits: vec![commit],
-                repository: repo,
-                sender: user,
+                repository: sample_repo(),
+                sender: sample_user(),
                 installation: None,
             };
             assert_eq!(calculate_push_xp(&event), BONUS_DIRECT_COMMIT);
@@ -412,14 +486,6 @@ mod tests {
 
         #[test]
         fn adds_batch_commit_bonus_when_five_commits_pushed() {
-            let user = User {
-                login: "user1".to_string(),
-            };
-            let repo = Repository {
-                name: "repo1".to_string(),
-                owner: user.clone(),
-                full_name: "user1/repo1".to_string(),
-            };
             let commits = (0..5)
                 .map(|i| PushCommit {
                     id: i.to_string(),
@@ -437,8 +503,8 @@ mod tests {
                 ref_field: "refs/heads/feature".to_string(),
                 forced: false,
                 commits,
-                repository: repo,
-                sender: user,
+                repository: sample_repo(),
+                sender: sample_user(),
                 installation: None,
             };
             assert_eq!(calculate_push_xp(&event), BONUS_BATCH_COMMIT);
@@ -450,17 +516,9 @@ mod tests {
 
         #[test]
         fn returns_zero_for_unsupported_action() {
-            let user = User {
-                login: "user1".to_string(),
-            };
-            let repo = Repository {
-                name: "repo1".to_string(),
-                owner: user.clone(),
-                full_name: "user1/repo1".to_string(),
-            };
             let issue = Issue {
                 number: 1,
-                user: user.clone(),
+                user: sample_user(),
                 labels: vec![],
                 state_reason: None,
                 body: None,
@@ -468,8 +526,9 @@ mod tests {
             let event = IssuesEvent {
                 action: "labeled".to_string(),
                 issue,
-                repository: repo,
-                sender: user,
+                repository: sample_repo(),
+                sender: sample_user(),
+                assignee: None,
                 installation: None,
             };
             assert_eq!(calculate_issue_xp(&event, StreakTier::None), 0);
@@ -477,17 +536,9 @@ mod tests {
 
         #[test]
         fn returns_standard_ten_points_for_short_opened_issue() {
-            let user = User {
-                login: "user1".to_string(),
-            };
-            let repo = Repository {
-                name: "repo1".to_string(),
-                owner: user.clone(),
-                full_name: "user1/repo1".to_string(),
-            };
             let issue = Issue {
                 number: 1,
-                user: user.clone(),
+                user: sample_user(),
                 labels: vec![],
                 state_reason: None,
                 body: Some("very short body".to_string()),
@@ -495,26 +546,19 @@ mod tests {
             let event = IssuesEvent {
                 action: "opened".to_string(),
                 issue,
-                repository: repo,
-                sender: user,
+                repository: sample_repo(),
+                sender: sample_user(),
+                assignee: None,
                 installation: None,
             };
-            assert_eq!(calculate_issue_xp(&event, StreakTier::None), 10);
+            assert_eq!(calculate_issue_xp(&event, StreakTier::None), XP_OPEN_ISSUE);
         }
 
         #[test]
         fn returns_additional_points_for_detailed_opened_issue() {
-            let user = User {
-                login: "user1".to_string(),
-            };
-            let repo = Repository {
-                name: "repo1".to_string(),
-                owner: user.clone(),
-                full_name: "user1/repo1".to_string(),
-            };
             let issue = Issue {
                 number: 1,
-                user: user.clone(),
+                user: sample_user(),
                 labels: vec![],
                 state_reason: None,
                 body: Some("a".repeat(120)),
@@ -522,14 +566,14 @@ mod tests {
             let event = IssuesEvent {
                 action: "opened".to_string(),
                 issue,
-                repository: repo,
-                sender: user,
+                repository: sample_repo(),
+                sender: sample_user(),
+                assignee: None,
                 installation: None,
             };
-            assert_eq!(
-                calculate_issue_xp(&event, StreakTier::None),
-                XP_OPEN_DETAILED_ISSUE
-            );
+            let detailed_xp = calculate_issue_xp(&event, StreakTier::None);
+            assert_eq!(detailed_xp, XP_OPEN_DETAILED_ISSUE);
+            assert!(detailed_xp > XP_OPEN_ISSUE);
         }
     }
 
@@ -538,14 +582,6 @@ mod tests {
 
         #[test]
         fn returns_basic_xp_for_opened_pr() {
-            let user = User {
-                login: "user1".to_string(),
-            };
-            let repo = Repository {
-                name: "repo1".to_string(),
-                owner: user.clone(),
-                full_name: "user1/repo1".to_string(),
-            };
             let pr = PullRequest {
                 number: 1,
                 title: Some("feat: implementation".to_string()),
@@ -553,7 +589,7 @@ mod tests {
                 merged: Some(false),
                 additions: Some(10),
                 deletions: Some(5),
-                user: user.clone(),
+                user: sample_user(),
                 labels: vec![],
                 created_at: None,
                 merged_at: None,
@@ -561,8 +597,10 @@ mod tests {
             let event = PullRequestEvent {
                 action: "opened".to_string(),
                 pull_request: pr,
-                repository: repo,
-                sender: user,
+                repository: sample_repo(),
+                sender: sample_user(),
+                assignee: None,
+                requested_reviewer: None,
                 installation: None,
             };
             let files = vec![];
@@ -573,41 +611,170 @@ mod tests {
         }
 
         #[test]
-        fn applies_streak_multiplier_to_positive_pr_xp() {
-            let user = User {
-                login: "user1".to_string(),
-            };
-            let repo = Repository {
-                name: "repo1".to_string(),
-                owner: user.clone(),
-                full_name: "user1/repo1".to_string(),
-            };
+        fn applies_higher_streak_multiplier_for_tier1_than_tier2() {
             let pr = PullRequest {
                 number: 1,
                 title: Some("feat: implementation".to_string()),
                 body: Some("detailed description".to_string()),
-                merged: Some(false),
+                merged: Some(true),
                 additions: Some(10),
                 deletions: Some(5),
-                user: user.clone(),
+                user: sample_user(),
                 labels: vec![],
                 created_at: None,
                 merged_at: None,
             };
             let event = PullRequestEvent {
-                action: "opened".to_string(),
+                action: "closed".to_string(),
                 pull_request: pr,
-                repository: repo,
-                sender: user,
+                repository: sample_repo(),
+                sender: sample_user(),
+                assignee: None,
+                requested_reviewer: None,
                 installation: None,
             };
-            let files = vec![];
-            let expected_base = XP_OPEN_PR;
-            let expected_total = expected_base
-                + ((expected_base as f64) * StreakTier::Tier1.multiplier()).round() as u32;
+            let tier1 = calculate_pr_xp(&event, &[], "", "", StreakTier::Tier1);
+            let tier2 = calculate_pr_xp(&event, &[], "", "", StreakTier::Tier2);
+            let none = calculate_pr_xp(&event, &[], "", "", StreakTier::None);
+            assert!(tier1 > tier2);
+            assert!(tier2 > none);
+        }
+
+        #[test]
+        fn recognizes_pascal_case_added_status_for_architect_and_not_refactoring_wizard() {
+            let pr = PullRequest {
+                number: 2,
+                title: Some("feat: new modules".to_string()),
+                body: None,
+                merged: Some(true),
+                additions: Some(40),
+                deletions: Some(0),
+                user: sample_user(),
+                labels: vec![],
+                created_at: None,
+                merged_at: None,
+            };
+            let event = PullRequestEvent {
+                action: "closed".to_string(),
+                pull_request: pr,
+                repository: sample_repo(),
+                sender: sample_user(),
+                assignee: None,
+                requested_reviewer: None,
+                installation: None,
+            };
+            let files: Vec<ChangedFile> = (0..6)
+                .map(|i| ChangedFile {
+                    filename: format!("src/mod_{}.rs", i),
+                    status: "Added".to_string(),
+                })
+                .collect();
+            let xp = calculate_pr_xp(&event, &files, "", "", StreakTier::None);
+            assert_eq!(xp, XP_MERGE_PR + BONUS_ARCHITECT);
+        }
+
+        #[test]
+        fn colossal_contribution_does_not_stack_heavy_lifter() {
+            let pr = PullRequest {
+                number: 3,
+                title: Some("feat: big change".to_string()),
+                body: None,
+                merged: Some(true),
+                additions: Some(600),
+                deletions: Some(10),
+                user: sample_user(),
+                labels: vec![],
+                created_at: None,
+                merged_at: None,
+            };
+            let event = PullRequestEvent {
+                action: "closed".to_string(),
+                pull_request: pr,
+                repository: sample_repo(),
+                sender: sample_user(),
+                assignee: None,
+                requested_reviewer: None,
+                installation: None,
+            };
+            let xp = calculate_pr_xp(&event, &[], "", "", StreakTier::None);
+            assert_eq!(xp, XP_MERGE_PR + BONUS_COLOSSAL_CONTRIBUTION);
+        }
+
+        #[test]
+        fn doc_evangelist_only_applies_to_documentation_files() {
+            let pr = PullRequest {
+                number: 4,
+                title: Some("docs: update".to_string()),
+                body: None,
+                merged: Some(true),
+                additions: Some(20),
+                deletions: Some(5),
+                user: sample_user(),
+                labels: vec![],
+                created_at: None,
+                merged_at: None,
+            };
+            let event = PullRequestEvent {
+                action: "closed".to_string(),
+                pull_request: pr,
+                repository: sample_repo(),
+                sender: sample_user(),
+                assignee: None,
+                requested_reviewer: None,
+                installation: None,
+            };
+            let json_only = vec![ChangedFile {
+                filename: "package.json".to_string(),
+                status: "modified".to_string(),
+            }];
+            let md_only = vec![ChangedFile {
+                filename: "README.md".to_string(),
+                status: "modified".to_string(),
+            }];
             assert_eq!(
-                calculate_pr_xp(&event, &files, "", "", StreakTier::Tier1),
-                expected_total
+                calculate_pr_xp(&event, &json_only, "", "", StreakTier::None),
+                XP_MERGE_PR
+            );
+            assert_eq!(
+                calculate_pr_xp(&event, &md_only, "", "", StreakTier::None),
+                XP_MERGE_PR + BONUS_DOC_EVANGELIST
+            );
+        }
+
+        #[test]
+        fn applies_custom_config_weights_and_multiplier() {
+            let pr = PullRequest {
+                number: 5,
+                title: Some("feat: custom".to_string()),
+                body: None,
+                merged: Some(true),
+                additions: Some(20),
+                deletions: Some(5),
+                user: sample_user(),
+                labels: vec![],
+                created_at: None,
+                merged_at: None,
+            };
+            let event = PullRequestEvent {
+                action: "closed".to_string(),
+                pull_request: pr,
+                repository: sample_repo(),
+                sender: sample_user(),
+                assignee: None,
+                requested_reviewer: None,
+                installation: None,
+            };
+            let cfg = RepogeeConfig {
+                xp_multiplier: 2.0,
+                xp: XpOverrides {
+                    merge_pr: Some(80),
+                    ..XpOverrides::default()
+                },
+                ..RepogeeConfig::default()
+            };
+            assert_eq!(
+                calculate_pr_xp_with_config(&event, &[], "", "", StreakTier::None, &cfg),
+                160
             );
         }
     }

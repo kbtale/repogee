@@ -43,6 +43,10 @@ pub struct PullRequestEvent {
     pub pull_request: PullRequest,
     pub repository: Repository,
     pub sender: User,
+    #[serde(default)]
+    pub assignee: Option<User>,
+    #[serde(default)]
+    pub requested_reviewer: Option<User>,
     pub installation: Option<Installation>,
 }
 
@@ -61,6 +65,8 @@ pub struct IssuesEvent {
     pub issue: Issue,
     pub repository: Repository,
     pub sender: User,
+    #[serde(default)]
+    pub assignee: Option<User>,
     pub installation: Option<Installation>,
 }
 
