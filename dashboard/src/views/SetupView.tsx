@@ -8,7 +8,7 @@ import {
 } from '@ui-sdk/solid/menu'
 import type { AuthUser, Repo, ThemeMode } from '../types'
 import { validateRepoSlug } from '../utils/rpg'
-import { DotsIcon, LogoutIcon, SearchIcon } from '../components/BrandIcons'
+import { CheckIcon, CopyIcon, DotsIcon, LogoutIcon, SearchIcon } from '../components/BrandIcons'
 import { BrandMark, ThemeToggle } from '../components/UI'
 
 type StatusFilter = 'all' | 'connected' | 'ready' | 'needs_app'
@@ -17,7 +17,9 @@ interface SetupViewProps {
   user: AuthUser
   repos: Repo[]
   theme: ThemeMode
+  apiUrl: string
   onToggleTheme: () => void
+  onOpenPalette: () => void
   onOnboard: (repoFullName: string) => Promise<void>
   onOffboard: (repoFullName: string) => Promise<void>
   onViewLeaderboard: (repoFullName: string) => void
@@ -36,6 +38,7 @@ export default function SetupView(props: SetupViewProps) {
   const [publicSlug, setPublicSlug] = createSignal('')
   const [publicError, setPublicError] = createSignal<string | null>(null)
   const [confirmDisconnect, setConfirmDisconnect] = createSignal<string | null>(null)
+  const [copiedBadgeRepo, setCopiedBadgeRepo] = createSignal<string | null>(null)
 
   let searchInputRef: HTMLInputElement | undefined
 
@@ -58,13 +61,34 @@ export default function SetupView(props: SetupViewProps) {
     let connected = 0
     let ready = 0
     let needsApp = 0
+    let rankedDevs = 0
     for (const r of props.repos) {
-      if (r.onboarded) connected += 1
-      else if (r.installed) ready += 1
-      else needsApp += 1
+      if (r.onboarded) {
+        connected += 1
+        rankedDevs += r.contributors_count || 0
+      } else if (r.installed) {
+        ready += 1
+      } else {
+        needsApp += 1
+      }
     }
-    return { all: props.repos.length, connected, ready, needsApp }
+    return { all: props.repos.length, connected, ready, needsApp, rankedDevs }
   })
+
+  const copyRepoBadge = async (repoFullName: string) => {
+    const [owner, repo] = repoFullName.split('/')
+    if (!owner || !repo) return
+    const badgeUrl = `${props.apiUrl}/api/badge/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/${encodeURIComponent(props.user.login)}`
+    const snippet = `[![Repogee Rank](${badgeUrl})](https://github.com/${repoFullName}/blob/main/SCORE.md)`
+    try {
+      await navigator.clipboard.writeText(snippet)
+      setCopiedBadgeRepo(repoFullName)
+      props.onNotify(`Copied README badge for ${repoFullName}`)
+      window.setTimeout(() => setCopiedBadgeRepo(null), 1800)
+    } catch {
+      props.onNotify('Could not access clipboard.')
+    }
+  }
 
   const filteredRepos = createMemo(() => {
     const q = searchQuery().toLowerCase().trim()
@@ -147,6 +171,20 @@ export default function SetupView(props: SetupViewProps) {
       <header class="sticky top-0 z-50 w-full border-b border-theme-border/70 bg-theme-bg/88 backdrop-blur-md">
         <div class="max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-4">
           <BrandMark />
+
+          <button
+            type="button"
+            onClick={props.onOpenPalette}
+            class="hidden md:flex items-center justify-between gap-4 w-72 lg:w-80 px-3.5 py-2 rounded-xl border border-theme-border bg-theme-card hover:border-theme-accent/70 text-theme-secondary hover:text-theme-primary transition-colors cursor-pointer"
+          >
+            <span class="inline-flex items-center gap-2 font-mono-code text-xs truncate">
+              <SearchIcon class="w-3.5 h-3.5 text-theme-glaucous shrink-0" />
+              <span class="truncate">Search or jump to...</span>
+            </span>
+            <kbd class="px-1.5 py-0.5 rounded-md bg-theme-bg border border-theme-borderSub font-mono-code text-[10px] text-theme-glaucous shrink-0">
+              Ctrl K
+            </kbd>
+          </button>
 
           <div class="flex items-center gap-2.5 sm:gap-3 shrink-0">
             <div class="flex items-center gap-2.5 border-r border-theme-border/40 pr-3 sm:pr-4">
@@ -231,6 +269,73 @@ export default function SetupView(props: SetupViewProps) {
             </p>
           )}
         </Show>
+
+        <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
+          <button
+            type="button"
+            onClick={() => setStatusFilter('connected')}
+            class={`text-left rounded-2xl border p-5 transition-colors cursor-pointer flex items-center justify-between gap-4 ${
+              statusFilter() === 'connected'
+                ? 'bg-[var(--theme-accent-soft)] border-[var(--theme-accent-border)]'
+                : 'bg-theme-card border-theme-border hover:border-theme-accent/60'
+            }`}
+          >
+            <div class="flex flex-col gap-1">
+              <span class="font-mono-code text-[10px] font-bold uppercase tracking-widest text-theme-glaucous">
+                Connected Repos
+              </span>
+              <span class="font-montserrat text-2xl sm:text-3xl font-extrabold text-theme-primary leading-none">
+                {counts().connected}
+              </span>
+              <span class="font-hind text-xs text-theme-secondary">
+                SCORE.md synced on GitHub
+              </span>
+            </div>
+            <span class="w-2.5 h-2.5 rounded-full bg-theme-accent shrink-0 shadow-[0_0_10px_var(--theme-accent)]" />
+          </button>
+
+          <div class="rounded-2xl border border-theme-border bg-theme-card p-5 flex items-center justify-between gap-4">
+            <div class="flex flex-col gap-1">
+              <span class="font-mono-code text-[10px] font-bold uppercase tracking-widest text-theme-glaucous">
+                Ranked Contributors
+              </span>
+              <span class="font-montserrat text-2xl sm:text-3xl font-extrabold text-theme-primary leading-none">
+                {counts().rankedDevs}
+              </span>
+              <span class="font-hind text-xs text-theme-secondary">
+                Tracked across your live repos
+              </span>
+            </div>
+            <span class="px-2 py-1 rounded-lg bg-theme-bg border border-theme-borderSub font-mono-code text-[10px] font-bold text-theme-secondary shrink-0">
+              LIVE
+            </span>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => setStatusFilter(counts().ready > 0 ? 'ready' : 'needs_app')}
+            class={`text-left rounded-2xl border p-5 transition-colors cursor-pointer flex items-center justify-between gap-4 ${
+              statusFilter() === 'ready'
+                ? 'bg-[var(--theme-accent-soft)] border-[var(--theme-accent-border)]'
+                : 'bg-theme-card border-theme-border hover:border-theme-accent/60'
+            }`}
+          >
+            <div class="flex flex-col gap-1">
+              <span class="font-mono-code text-[10px] font-bold uppercase tracking-widest text-theme-glaucous">
+                Ready to Connect
+              </span>
+              <span class="font-montserrat text-2xl sm:text-3xl font-extrabold text-theme-primary leading-none">
+                {counts().ready}
+              </span>
+              <span class="font-hind text-xs text-theme-secondary">
+                {counts().needsApp} more available with App install
+              </span>
+            </div>
+            <span class="px-2 py-1 rounded-lg bg-theme-bg border border-theme-borderSub font-mono-code text-[10px] font-bold text-theme-glaucous shrink-0">
+              1-CLICK
+            </span>
+          </button>
+        </div>
 
         <div class="flex flex-col md:flex-row md:items-center justify-between gap-4 pb-2 border-b border-theme-border/60">
           <div class="flex items-center gap-1.5 flex-wrap" role="tablist" aria-label="Filter repositories by status">
@@ -332,7 +437,7 @@ export default function SetupView(props: SetupViewProps) {
 
                       <div class="flex items-center gap-1.5 shrink-0">
                         <span
-                          class={`px-2.5 py-1 rounded-lg font-mono-code text-[10px] font-bold uppercase tracking-wider border ${
+                          class={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg font-mono-code text-[10px] font-bold uppercase tracking-wider border ${
                             repo.onboarded
                               ? 'bg-[var(--theme-accent-soft)] border-[var(--theme-accent-border)] text-theme-accent'
                               : repo.installed
@@ -340,7 +445,10 @@ export default function SetupView(props: SetupViewProps) {
                                 : 'bg-theme-bg border-theme-borderSub text-theme-glaucous'
                           }`}
                         >
-                          {repo.onboarded ? 'Live' : repo.installed ? 'Ready' : 'Needs App'}
+                          <Show when={repo.onboarded}>
+                            <span class="w-1.5 h-1.5 rounded-full bg-theme-accent" />
+                          </Show>
+                          <span>{repo.onboarded ? 'Live' : repo.installed ? 'Ready' : 'Needs App'}</span>
                         </span>
 
                         <Show when={repo.onboarded}>
@@ -415,30 +523,48 @@ export default function SetupView(props: SetupViewProps) {
                       </div>
                     }
                   >
-                    <button
-                      type="button"
-                      disabled={loadingRepo() !== null}
-                      onClick={() =>
-                        repo.onboarded
-                          ? props.onViewLeaderboard(repo.full_name)
-                          : handleOnboard(repo.full_name)
-                      }
-                      class={`w-full py-3 px-4 rounded-xl font-montserrat font-bold text-xs tracking-wider uppercase transition-[background-color,color,border-color,transform] duration-150 active:scale-[0.98] disabled:opacity-50 cursor-pointer ${
-                        repo.onboarded
-                          ? 'bg-theme-accent text-[var(--theme-accent-ink)] hover:bg-theme-primary hover:text-theme-bg'
-                          : 'border border-theme-accent text-theme-accent hover:bg-theme-accent hover:text-[var(--theme-accent-ink)]'
-                      }`}
-                    >
-                      {loadingRepo() === repo.full_name
-                        ? 'Connecting...'
-                        : loadingRepo() === `off_${repo.full_name}`
-                          ? 'Disconnecting...'
-                          : repo.onboarded
-                            ? 'Open Leaderboard'
-                            : repo.installed
-                              ? 'Connect Repo'
-                              : 'Install GitHub App'}
-                    </button>
+                    <div class="flex items-center gap-2">
+                      <button
+                        type="button"
+                        disabled={loadingRepo() !== null}
+                        onClick={() =>
+                          repo.onboarded
+                            ? props.onViewLeaderboard(repo.full_name)
+                            : handleOnboard(repo.full_name)
+                        }
+                        class={`flex-1 py-3 px-4 rounded-xl font-montserrat font-bold text-xs tracking-wider uppercase transition-[background-color,color,border-color,transform] duration-150 active:scale-[0.98] disabled:opacity-50 cursor-pointer ${
+                          repo.onboarded
+                            ? 'bg-theme-accent text-[var(--theme-accent-ink)] hover:bg-theme-primary hover:text-theme-bg'
+                            : 'border border-theme-accent text-theme-accent hover:bg-theme-accent hover:text-[var(--theme-accent-ink)]'
+                        }`}
+                      >
+                        {loadingRepo() === repo.full_name
+                          ? 'Connecting...'
+                          : loadingRepo() === `off_${repo.full_name}`
+                            ? 'Disconnecting...'
+                            : repo.onboarded
+                              ? 'Open Leaderboard'
+                              : repo.installed
+                                ? 'Connect Repo'
+                                : 'Install GitHub App'}
+                      </button>
+
+                      <Show when={repo.onboarded}>
+                        <button
+                          type="button"
+                          onClick={() => copyRepoBadge(repo.full_name)}
+                          aria-label={`Copy README badge for ${repo.name}`}
+                          title="Copy README SVG badge"
+                          class="py-3 px-3.5 rounded-xl border border-theme-border bg-theme-bg hover:border-theme-accent text-theme-secondary hover:text-theme-accent transition-colors cursor-pointer shrink-0 flex items-center justify-center"
+                        >
+                          {copiedBadgeRepo() === repo.full_name ? (
+                            <CheckIcon class="w-4 h-4 text-theme-accent" />
+                          ) : (
+                            <CopyIcon class="w-4 h-4" />
+                          )}
+                        </button>
+                      </Show>
+                    </div>
                   </Show>
                 </div>
               )
