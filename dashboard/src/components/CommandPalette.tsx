@@ -94,6 +94,9 @@ export function CommandPalette(props: CommandPaletteProps) {
     }
 
     const sortedRepos = [...props.repos].sort((a, b) => {
+      const aLive = a.onboarded && a.installed
+      const bLive = b.onboarded && b.installed
+      if (aLive !== bLive) return aLive ? -1 : 1
       if (a.onboarded !== b.onboarded) return a.onboarded ? -1 : 1
       return a.full_name.localeCompare(b.full_name)
     })
@@ -107,20 +110,22 @@ export function CommandPalette(props: CommandPaletteProps) {
         continue
       }
       if (list.length >= 10) break
+      const isLive = repo.onboarded && repo.installed
+      const isPaused = repo.onboarded && !repo.installed
       list.push({
         id: `repo:${repo.full_name}`,
         group: 'Repositories',
         title: repo.full_name,
-        subtitle: repo.onboarded
+        subtitle: isLive
           ? `${repo.contributors_count || 0} ranked contributors`
-          : repo.description || 'Open repository leaderboard',
-        badge: repo.onboarded ? 'Live' : repo.installed ? 'Ready' : undefined,
-        accent: repo.onboarded,
-        icon: repo.onboarded ? 'trophy' : 'repo',
+          : isPaused
+            ? 'App uninstalled · View saved SCORE.md'
+            : repo.description || 'Open repository leaderboard',
+        badge: isLive ? 'Live' : isPaused ? 'Paused' : repo.installed ? 'Ready' : undefined,
+        accent: isLive,
+        icon: isLive ? 'trophy' : 'repo',
         run: () =>
-          repo.onboarded
-            ? props.onOpenRepo(repo.full_name)
-            : props.onExploreRepo(repo.full_name),
+          isLive ? props.onOpenRepo(repo.full_name) : props.onExploreRepo(repo.full_name),
       })
     }
 
