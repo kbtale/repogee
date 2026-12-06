@@ -25,7 +25,7 @@ fn svg_headers() -> [(axum::http::HeaderName, &'static str); 4] {
     ]
 }
 
-async fn fetch_public_raw_leaderboard(
+pub async fn fetch_public_raw_leaderboard(
     owner: &str,
     repo: &str,
 ) -> Result<Vec<UserStats>, anyhow::Error> {
