@@ -535,8 +535,8 @@ export default function LeaderboardView(props: LeaderboardViewProps) {
           </Match>
 
           <Match when={repoState() === 'not_found'}>
-            <div class="max-w-2xl mx-auto rounded-3xl border border-theme-border bg-theme-card p-8 sm:p-10 text-center space-y-6">
-              <div class="space-y-2">
+            <div class="max-w-2xl mx-auto rounded-3xl border border-theme-border bg-theme-card p-8 sm:p-10 text-center flex flex-col gap-6">
+              <div class="flex flex-col gap-2">
                 <div class="font-mono-code text-xs font-bold uppercase tracking-widest text-theme-accent">
                   Repository Unavailable
                 </div>
@@ -561,8 +561,8 @@ export default function LeaderboardView(props: LeaderboardViewProps) {
           </Match>
 
           <Match when={repoState() === 'rate_limited'}>
-            <div class="max-w-2xl mx-auto rounded-3xl border border-theme-border bg-theme-card p-8 sm:p-10 text-center space-y-6">
-              <div class="space-y-2">
+            <div class="max-w-2xl mx-auto rounded-3xl border border-theme-border bg-theme-card p-8 sm:p-10 text-center flex flex-col gap-6">
+              <div class="flex flex-col gap-2">
                 <div class="font-mono-code text-xs font-bold uppercase tracking-widest text-theme-accent">
                   GitHub API Limit
                 </div>
@@ -582,7 +582,7 @@ export default function LeaderboardView(props: LeaderboardViewProps) {
           <Match when={repoState() === 'untracked' || repoState() === 'ready'}>
             <Show when={repoState() === 'untracked'}>
               <div class="mb-6 rounded-3xl border border-[var(--theme-accent-border)] bg-theme-card p-6 sm:p-8 flex flex-col lg:flex-row lg:items-center justify-between gap-6">
-                <div class="space-y-2.5 max-w-2xl">
+                <div class="flex flex-col gap-2.5 max-w-2xl">
                   <div class="flex flex-wrap items-center gap-2 font-mono-code text-[11px]">
                     <span class="px-2.5 py-0.5 rounded-lg bg-[var(--theme-accent-soft)] text-theme-accent font-bold uppercase">
                       No {repoMeta().scorePath} yet

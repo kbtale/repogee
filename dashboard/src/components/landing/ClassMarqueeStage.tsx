@@ -227,7 +227,7 @@ export function ClassMarqueeStage() {
         </p>
       </div>
 
-      <div class="marquee-shell space-y-3.5 py-2">
+      <div class="marquee-shell flex flex-col gap-3.5 py-2">
         <div class="marquee-track">
           <For each={[...ROW_ONE, ...ROW_ONE]}>{(item) => renderChip(item)}</For>
         </div>
@@ -236,9 +236,9 @@ export function ClassMarqueeStage() {
         </div>
       </div>
 
-      <div class="max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 mt-10 space-y-6">
+      <div class="max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 mt-10 flex flex-col gap-6">
         <div class="rounded-3xl border border-theme-border bg-theme-card p-6 sm:p-8 flex flex-col lg:flex-row lg:items-center justify-between gap-6">
-          <div class="space-y-2.5 min-w-0 max-w-2xl">
+          <div class="flex flex-col gap-2.5 min-w-0 max-w-2xl">
             <div class="flex flex-wrap items-center gap-2">
               <span class="font-mono-code text-xs font-bold uppercase tracking-wider text-theme-accent">
                 {selected().className}
@@ -328,7 +328,7 @@ export function ClassMarqueeStage() {
                 Consistent shipping compounds your XP without rewarding noisy micro-commits.
               </p>
             </div>
-            <div class="space-y-3">
+            <div class="flex flex-col gap-3.5">
               <div class="rounded-2xl border border-[var(--theme-accent-border)] bg-[var(--theme-accent-soft)] p-4 flex items-center justify-between gap-3">
                 <div>
                   <div class="font-montserrat font-bold text-sm text-theme-primary">
@@ -368,7 +368,7 @@ export function ClassMarqueeStage() {
                 Click any contributor in the dashboard to inspect earned feats, level progress, and copyable README badges.
               </p>
             </div>
-            <div class="space-y-3">
+            <div class="flex flex-col gap-4">
               <div class="flex flex-wrap gap-2">
                 <For each={FEAT_BADGES}>
                   {(feat) => (

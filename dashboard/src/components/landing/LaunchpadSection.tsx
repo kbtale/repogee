@@ -41,7 +41,7 @@ export function LaunchpadSection(props: LaunchpadSectionProps) {
         </p>
       </div>
 
-      <div class="rounded-3xl border border-theme-border bg-theme-card p-6 sm:p-10 space-y-8">
+      <div class="rounded-3xl border border-theme-border bg-theme-card p-6 sm:p-10 flex flex-col gap-8">
         <div class="grid grid-cols-1 md:grid-cols-3 gap-6">
           <div class="rounded-2xl border border-theme-borderSub bg-theme-bg p-6">
             <div class="font-mono-code text-3xl font-extrabold text-theme-accent">01</div>
