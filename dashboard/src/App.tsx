@@ -26,7 +26,9 @@ export default function App() {
   const [installModalRepo, setInstallModalRepo] = createSignal<string | null>(null)
 
   const toaster = createToaster()
-  const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:8080'
+  const API_URL =
+    import.meta.env.VITE_API_URL ||
+    (import.meta.env.DEV ? 'http://localhost:8080' : window.location.origin)
 
   let pendingFocusCleanup: (() => void) | null = null
 
