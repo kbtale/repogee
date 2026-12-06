@@ -2,11 +2,17 @@ import { createSignal, Show } from 'solid-js'
 import type { ThemeMode } from '../types'
 import { validateRepoSlug } from '../utils/rpg'
 import { GitHubIcon, SearchIcon, ShieldIcon } from '../components/BrandIcons'
-import { BrandMark, Button, Card, PillHeader, ThemeToggle } from '../components/UI'
+import { BrandMark, Button, ThemeToggle } from '../components/UI'
+import { HeroGitCanvas } from '../components/landing/HeroGitCanvas'
+import { HeroActionArena } from '../components/landing/HeroActionArena'
+import { ClassMarqueeStage } from '../components/landing/ClassMarqueeStage'
+import { LaunchpadSection } from '../components/landing/LaunchpadSection'
+import { GitHubConnectButton } from '../components/landing/GitHubConnectButton'
 
 interface LandingViewProps {
   onLogin: () => void
   onExploreRepo: (repoFullName: string) => void
+  onNotify?: (message: string) => void
   theme: ThemeMode
   onToggleTheme: () => void
 }
@@ -14,6 +20,7 @@ interface LandingViewProps {
 export default function LandingView(props: LandingViewProps) {
   const [repoInput, setRepoInput] = createSignal('')
   const [inputError, setInputError] = createSignal<string | null>(null)
+  const [pulseCount, setPulseCount] = createSignal(0)
 
   const scrollToSection = (id: string) => {
     const el = document.getElementById(id)
@@ -34,213 +41,235 @@ export default function LandingView(props: LandingViewProps) {
   }
 
   return (
-    <div class="min-h-screen w-full flex flex-col bg-theme-bg transition-colors duration-150 overflow-x-hidden pb-16">
-      <PillHeader>
-        <BrandMark />
+    <div class="min-h-screen w-full flex flex-col bg-theme-bg text-theme-primary transition-colors duration-150 overflow-x-hidden">
+      <header class="sticky top-0 z-50 w-full border-b border-theme-border/70 bg-theme-bg/88 backdrop-blur-md">
+        <div class="max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-4">
+          <BrandMark onClick={() => window.scrollTo({ top: 0, behavior: 'smooth' })} />
 
-        <div class="flex items-center gap-2 sm:gap-3">
-          <button
-            type="button"
-            onClick={() => scrollToSection('how-it-works')}
-            class="hidden md:block text-xs font-montserrat uppercase font-semibold text-theme-secondary hover:text-theme-primary px-3 py-1 cursor-pointer transition-colors"
-          >
-            How it works
-          </button>
-          <button
-            type="button"
-            onClick={() => scrollToSection('features-section')}
-            class="hidden md:block text-xs font-montserrat uppercase font-semibold text-theme-secondary hover:text-theme-primary px-3 py-1 cursor-pointer transition-colors"
-          >
-            Features
-          </button>
-          <ThemeToggle theme={props.theme} onToggle={props.onToggleTheme} />
-          <Button variant="secondary" onClick={props.onLogin} class="py-2 px-4 sm:px-5">
-            <span>Sign in</span>
-          </Button>
-        </div>
-      </PillHeader>
+          <nav class="hidden md:flex items-center gap-8" aria-label="Primary navigation">
+            <button
+              type="button"
+              onClick={() => scrollToSection('classes')}
+              class="text-xs font-montserrat uppercase font-bold tracking-widest text-theme-secondary hover:text-theme-primary transition-colors cursor-pointer"
+            >
+              Classes
+            </button>
+            <button
+              type="button"
+              onClick={() => scrollToSection('install')}
+              class="text-xs font-montserrat uppercase font-bold tracking-widest text-theme-secondary hover:text-theme-primary transition-colors cursor-pointer"
+            >
+              Install
+            </button>
+            <a
+              href="https://github.com/kbtale/repogee"
+              target="_blank"
+              rel="noopener noreferrer"
+              class="text-xs font-montserrat uppercase font-bold tracking-widest text-theme-secondary hover:text-theme-primary transition-colors no-underline"
+            >
+              GitHub
+            </a>
+          </nav>
 
-      <section class="max-w-5xl w-full mx-auto px-4 sm:px-6 pt-14 sm:pt-24 pb-16 flex flex-col items-center text-center">
-        <div class="mb-7 flex items-center justify-center">
-          <ShieldIcon class="w-18 h-18 sm:w-20 sm:h-20 drop-shadow-sm" />
-        </div>
-
-        <h1 class="font-montserrat text-4xl sm:text-6xl font-extrabold text-theme-primary tracking-tight leading-[1.08] max-w-4xl mb-5 mt-0">
-          Turn every GitHub repo into a live RPG leaderboard
-        </h1>
-
-        <p class="font-molengo text-lg sm:text-xl text-theme-secondary max-w-2xl mb-9 mt-0 leading-relaxed">
-          Award XP for merged PRs, reviews, and issues. Assign 27 developer classes directly in SCORE.md with zero databases and 3-click setup.
-        </p>
-
-        <div class="flex flex-col sm:flex-row items-center gap-3.5 w-full sm:w-auto justify-center mb-10">
-          <Button variant="primary" onClick={props.onLogin} class="w-full sm:w-auto py-4 px-8">
-            <GitHubIcon class="w-4 h-4 shrink-0" />
-            <span>Connect with GitHub</span>
-          </Button>
-          <Button
-            variant="outline"
-            onClick={() => scrollToSection('how-it-works')}
-            class="w-full sm:w-auto py-4 px-8"
-          >
-            <span>How It Works</span>
-          </Button>
-        </div>
-
-        <form
-          onSubmit={handleExploreSubmit}
-          class="w-full max-w-2xl bg-theme-card border border-theme-border rounded-3xl sm:rounded-full p-2 flex flex-col sm:flex-row items-stretch sm:items-center gap-2 shadow-sm"
-        >
-          <div class="relative flex-1 flex items-center">
-            <span class="pl-3.5 pr-2 text-theme-glaucous flex items-center">
-              <SearchIcon class="w-4 h-4" />
-            </span>
-            <input
-              type="text"
-              value={repoInput()}
-              onInput={(e) => {
-                setRepoInput(e.currentTarget.value)
-                if (inputError()) setInputError(null)
-              }}
-              placeholder="Inspect a public repository SCORE.md (owner/repo)"
-              aria-label="Public GitHub repository owner and name"
-              class="w-full py-2.5 pr-3 bg-transparent border-none text-sm text-theme-primary placeholder-theme-glaucous/70 font-hind focus:outline-none"
-            />
+          <div class="flex items-center gap-2.5 sm:gap-3 shrink-0">
+            <ThemeToggle theme={props.theme} onToggle={props.onToggleTheme} />
+            <Button variant="secondary" onClick={props.onLogin} class="py-2 px-4 sm:px-5">
+              <span>Sign in</span>
+            </Button>
           </div>
-          <Button type="submit" variant="secondary" class="py-2.5 px-6 shrink-0">
-            <span>Inspect Repo</span>
-          </Button>
-        </form>
-
-        <Show when={inputError()}>
-          {(err) => (
-            <p class="text-xs text-theme-accent font-hind mt-2.5 mb-0" role="alert">
-              {err()}
-            </p>
-          )}
-        </Show>
-      </section>
-
-      <section
-        id="how-it-works"
-        class="max-w-6xl w-full mx-auto px-4 sm:px-6 py-14 border-t border-theme-border/40"
-      >
-        <div class="text-center mb-12">
-          <h2 class="font-montserrat text-2xl sm:text-4xl font-extrabold text-theme-primary tracking-tight mb-2 mt-0">
-            Live in 3 Clicks
-          </h2>
-          <p class="font-molengo text-base sm:text-lg text-theme-secondary m-0">
-            Zero databases, zero external lock-in, Git stays the source of truth
-          </p>
         </div>
+      </header>
 
-        <div class="grid grid-cols-1 md:grid-cols-3 gap-6">
-          <Card class="flex flex-col justify-between gap-6">
-            <div>
-              <div class="text-[11px] text-theme-accent font-montserrat uppercase tracking-widest font-extrabold mb-3">
-                Click 01
+      <main class="flex-1 w-full">
+        <section class="relative landing-hero-surface w-full overflow-hidden">
+          <HeroGitCanvas theme={props.theme} pulseCount={pulseCount()} />
+
+          <div class="relative z-10 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-14 sm:py-20 lg:py-24">
+            <div class="grid grid-cols-1 lg:grid-cols-12 gap-10 lg:gap-12 items-center">
+              <div class="lg:col-span-6 space-y-7">
+                <h1 class="landing-enter font-montserrat text-5xl sm:text-6xl lg:text-[74px] font-extrabold tracking-tight leading-[0.98] m-0 text-theme-primary">
+                  SHIP CODE.
+                  <span class="block text-theme-accent mt-1">LEVEL UP.</span>
+                </h1>
+
+                <p class="landing-enter landing-enter-delay-1 font-molengo text-lg sm:text-2xl text-theme-secondary leading-snug max-w-lg m-0">
+                  Turn your GitHub repo into a live RPG. Every PR, review, and release earns XP right inside SCORE.md.
+                </p>
+
+                <div class="landing-enter landing-enter-delay-1 flex flex-col sm:flex-row items-stretch sm:items-center gap-3.5">
+                  <GitHubConnectButton onClick={props.onLogin} class="w-full sm:w-auto sm:min-w-[272px]" />
+                  <button
+                    type="button"
+                    onClick={() => scrollToSection('install')}
+                    class="h-[57px] px-7 rounded-2xl border border-theme-border bg-theme-card/60 backdrop-blur-sm font-montserrat font-bold text-xs tracking-widest uppercase text-theme-primary hover:border-theme-accent hover:text-theme-accent transition-[border-color,color,transform] duration-150 active:scale-[0.98] cursor-pointer"
+                  >
+                    3-Click Setup
+                  </button>
+                </div>
+
+                <div class="landing-enter landing-enter-delay-2 max-w-lg pt-1">
+                  <form
+                    onSubmit={handleExploreSubmit}
+                    class="w-full rounded-2xl border border-theme-border bg-theme-card/95 backdrop-blur-md p-1.5 flex flex-col sm:flex-row items-stretch sm:items-center gap-2 focus-within:border-theme-accent transition-colors"
+                  >
+                    <div class="flex-1 flex items-stretch min-w-0 rounded-xl overflow-hidden border border-theme-border bg-theme-card">
+                      <span class="inline-flex items-center gap-2 px-3 bg-[var(--theme-prefix-bg)] border-r border-theme-border text-[var(--theme-prefix-ink)] select-none shrink-0">
+                        <SearchIcon class="w-3.5 h-3.5 shrink-0 opacity-85" />
+                        <span class="font-mono-code text-xs font-semibold">
+                          github.com/
+                        </span>
+                      </span>
+                      <input
+                        id="inspect-repo-input"
+                        name="repo"
+                        type="text"
+                        value={repoInput()}
+                        onInput={(e) => {
+                          setRepoInput(e.currentTarget.value)
+                          if (inputError()) setInputError(null)
+                        }}
+                        placeholder="owner/repo"
+                        aria-label="Inspect any public repository SCORE.md (owner/repo)"
+                        autocomplete="off"
+                        spellcheck={false}
+                        class="w-full py-2.5 px-3 bg-transparent border-none font-mono-code text-xs sm:text-sm font-semibold text-theme-primary placeholder:font-normal placeholder:text-theme-glaucous/60 focus:outline-none min-w-0"
+                      />
+                    </div>
+                    <Button
+                      type="submit"
+                      variant="secondary"
+                      class="w-full sm:w-auto py-2.5 px-5 rounded-xl shrink-0"
+                    >
+                      <span>Inspect</span>
+                    </Button>
+                  </form>
+
+                  <Show when={inputError()}>
+                    {(err) => (
+                      <p class="text-xs text-theme-accent font-hind mt-2 mb-0" role="alert">
+                        {err()}
+                      </p>
+                    )}
+                  </Show>
+                </div>
               </div>
-              <h3 class="font-montserrat font-bold text-base text-theme-primary mb-2 mt-0 uppercase tracking-wide">
-                Sign In with GitHub
-              </h3>
-              <p class="text-sm text-theme-secondary font-hind leading-relaxed m-0">
-                Authenticate securely with HttpOnly session cookies and minimal scopes, or inspect any public repository directly.
-              </p>
-            </div>
-          </Card>
 
-          <Card class="flex flex-col justify-between gap-6">
-            <div>
-              <div class="text-[11px] text-theme-accent font-montserrat uppercase tracking-widest font-extrabold mb-3">
-                Click 02
+              <div class="lg:col-span-6 landing-enter landing-enter-delay-2">
+                <HeroActionArena onActionPulse={() => setPulseCount((n) => n + 1)} />
               </div>
-              <h3 class="font-montserrat font-bold text-base text-theme-primary mb-2 mt-0 uppercase tracking-wide">
-                Connect Your Repo
-              </h3>
-              <p class="text-sm text-theme-secondary font-hind leading-relaxed m-0">
-                Pick a repository to seed SCORE.md with contributor XP and language-aware RPG classes, or copy the 1-file GitHub Action YAML.
-              </p>
             </div>
-          </Card>
+          </div>
+        </section>
 
-          <Card class="flex flex-col justify-between gap-6">
-            <div>
-              <div class="text-[11px] text-theme-accent font-montserrat uppercase tracking-widest font-extrabold mb-3">
-                Click 03
+        <ClassMarqueeStage />
+
+        <LaunchpadSection onLogin={props.onLogin} onNotify={props.onNotify} />
+
+        <section class="landing-invert-band w-full py-20 sm:py-28 border-t border-[var(--theme-invert-border)]">
+          <div class="max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 space-y-12">
+            <div class="flex flex-col lg:flex-row lg:items-end justify-between gap-8">
+              <h2 class="font-montserrat text-4xl sm:text-6xl lg:text-7xl font-extrabold tracking-tight leading-[0.98] m-0 text-[var(--theme-invert-primary)]">
+                NO DATABASE.
+                <span class="block text-theme-accent mt-1">JUST GIT.</span>
+              </h2>
+
+              <div class="flex flex-col sm:flex-row items-stretch sm:items-center gap-3.5 w-full sm:w-auto shrink-0">
+                <GitHubConnectButton
+                  onClick={props.onLogin}
+                  inverted
+                  class="w-full sm:w-auto sm:min-w-[272px]"
+                />
+                <a
+                  href="https://github.com/kbtale/repogee"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  class="w-full sm:w-auto h-[57px] px-7 rounded-2xl font-montserrat font-bold text-xs tracking-widest uppercase border border-[var(--theme-invert-border)] text-[var(--theme-invert-primary)] hover:border-theme-accent hover:text-theme-accent transition-colors inline-flex items-center justify-center gap-2.5 no-underline"
+                >
+                  <GitHubIcon class="w-4 h-4 shrink-0" />
+                  <span>Star on GitHub</span>
+                </a>
               </div>
-              <h3 class="font-montserrat font-bold text-base text-theme-primary mb-2 mt-0 uppercase tracking-wide">
-                Share Live Badges
-              </h3>
-              <p class="text-sm text-theme-secondary font-hind leading-relaxed m-0">
-                Inspect contributor character sheets, track team cadence, and copy live SVG badges and profile cards straight into README.md.
-              </p>
             </div>
-          </Card>
-        </div>
-      </section>
 
-      <section
-        id="features-section"
-        class="max-w-6xl w-full mx-auto px-4 sm:px-6 py-14 border-t border-theme-border/40"
-      >
-        <div class="text-center mb-12">
-          <h2 class="font-montserrat text-2xl sm:text-4xl font-extrabold text-theme-primary tracking-tight m-0">
-            Built for Real Maintainers
-          </h2>
-        </div>
+            <div class="grid grid-cols-1 md:grid-cols-3 gap-4 pt-8 border-t border-[var(--theme-invert-border)]">
+              <div class="rounded-2xl border border-[var(--theme-invert-border)] bg-[var(--theme-invert-surface)] p-5 flex items-start gap-3.5">
+                <span class="w-9 h-9 rounded-xl bg-[var(--theme-accent-soft)] border border-[var(--theme-accent-border)] text-theme-accent flex items-center justify-center shrink-0">
+                  <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
+                    <path d="M14 2v6h6" />
+                    <path d="M8 13h8" />
+                    <path d="M8 17h5" />
+                  </svg>
+                </span>
+                <div>
+                  <div class="font-montserrat font-bold text-sm text-[var(--theme-invert-primary)]">
+                    SCORE.md at repo root
+                  </div>
+                  <p class="font-hind text-xs leading-relaxed mt-1 mb-0 text-[var(--theme-invert-secondary)]">
+                    Every contributor rank and XP balance is versioned directly in Git. Fork-friendly and zero lock-in.
+                  </p>
+                </div>
+              </div>
 
-        <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
-          <Card class="flex flex-col gap-2">
-            <h3 class="font-montserrat font-bold text-base text-theme-primary m-0 uppercase tracking-wide">
-              Stateless SCORE.md Storage
-            </h3>
-            <p class="text-sm text-theme-secondary font-hind leading-relaxed m-0">
-              Every contributor level, class, and XP balance lives in a clean Markdown table at your repository root with optimistic concurrency retries.
-            </p>
-          </Card>
+              <div class="rounded-2xl border border-[var(--theme-invert-border)] bg-[var(--theme-invert-surface)] p-5 flex items-start gap-3.5">
+                <span class="w-9 h-9 rounded-xl bg-[var(--theme-accent-soft)] border border-[var(--theme-accent-border)] text-theme-accent flex items-center justify-center shrink-0">
+                  <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10" />
+                    <path d="m9 12 2 2 4-4" />
+                  </svg>
+                </span>
+                <div>
+                  <div class="font-montserrat font-bold text-sm text-[var(--theme-invert-primary)]">
+                    Automatic bot filtering
+                  </div>
+                  <p class="font-hind text-xs leading-relaxed mt-1 mb-0 text-[var(--theme-invert-secondary)]">
+                    Dependabot, Renovate, and CI commits are filtered out automatically with built-in loop protection.
+                  </p>
+                </div>
+              </div>
 
-          <Card class="flex flex-col gap-2">
-            <h3 class="font-montserrat font-bold text-base text-theme-primary m-0 uppercase tracking-wide">
-              27 Dynamic RPG Classes
-            </h3>
-            <p class="text-sm text-theme-secondary font-hind leading-relaxed m-0">
-              From Systems Engineer: Rust Vanguard to Frontend Artisan: TypeScript Sculptor and IaC Architect: Terraform Terraformer.
-            </p>
-          </Card>
+              <div class="rounded-2xl border border-[var(--theme-invert-border)] bg-[var(--theme-invert-surface)] p-5 flex items-start gap-3.5">
+                <span class="w-9 h-9 rounded-xl bg-[var(--theme-accent-soft)] border border-[var(--theme-accent-border)] text-theme-accent flex items-center justify-center shrink-0">
+                  <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="m18 16 4-4-4-4" />
+                    <path d="m6 8-4 4 4 4" />
+                    <path d="m14.5 4-5 16" />
+                  </svg>
+                </span>
+                <div>
+                  <div class="font-montserrat font-bold text-sm text-[var(--theme-invert-primary)]">
+                    Open source (GNU GPL v3)
+                  </div>
+                  <p class="font-hind text-xs leading-relaxed mt-1 mb-0 text-[var(--theme-invert-secondary)]">
+                    Auditable Rust engine and SolidJS dashboard. Inspect every scoring rule straight in the repo.
+                  </p>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+      </main>
 
-          <Card class="flex flex-col gap-2">
-            <h3 class="font-montserrat font-bold text-base text-theme-primary m-0 uppercase tracking-wide">
-              Customizable .repogee.yml
-            </h3>
-            <p class="text-sm text-theme-secondary font-hind leading-relaxed m-0">
-              Filter bots automatically, tune XP multipliers per event, choose App or Action mode, and toggle opt-in PR level-up comments.
-            </p>
-          </Card>
+      <footer class="w-full border-t border-theme-border/60 bg-theme-bg">
+        <div class="max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-8 flex flex-col sm:flex-row items-center justify-between gap-4">
+          <BrandMark onClick={() => window.scrollTo({ top: 0, behavior: 'smooth' })} />
 
-          <Card class="flex flex-col gap-2">
-            <h3 class="font-montserrat font-bold text-base text-theme-primary m-0 uppercase tracking-wide">
-              Clickable Character Sheets
-            </h3>
-            <p class="text-sm text-theme-secondary font-hind leading-relaxed m-0">
-              Inspect level progress, active streak multipliers, earned feats, and 1-click copyable SVG badge embeds for any contributor.
-            </p>
-          </Card>
-        </div>
-      </section>
-
-      <footer class="max-w-6xl w-full mx-auto px-4 sm:px-6 mt-8 border-t border-theme-border/30 pt-8 flex flex-col sm:flex-row justify-between items-center gap-4 text-xs text-theme-secondary font-hind">
-        <BrandMark />
-        <div class="flex items-center gap-5 flex-wrap justify-center">
-          <Button
-            href="https://github.com/kbtale/repogee"
-            target="_blank"
-            variant="outline"
-            class="py-2 px-4 text-[10px]"
-          >
-            <GitHubIcon class="w-3.5 h-3.5" />
-            <span>GitHub</span>
-          </Button>
-          <span>Open Source under GNU GPL v3.</span>
+          <div class="flex items-center gap-5 flex-wrap justify-center text-xs font-mono-code text-theme-secondary">
+            <a
+              href="https://github.com/kbtale/repogee"
+              target="_blank"
+              rel="noopener noreferrer"
+              class="inline-flex items-center gap-1.5 text-theme-primary hover:text-theme-accent transition-colors no-underline"
+            >
+              <GitHubIcon class="w-3.5 h-3.5" />
+              <span>kbtale/repogee</span>
+            </a>
+            <span>GNU GPL v3</span>
+            <span class="inline-flex items-center gap-1.5">
+              <ShieldIcon class="w-3.5 h-3.5" />
+              <span>v1.0</span>
+            </span>
+          </div>
         </div>
       </footer>
     </div>
