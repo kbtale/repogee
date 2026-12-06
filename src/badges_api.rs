@@ -75,7 +75,14 @@ pub async fn fetch_live_repo_leaderboard(
         .await
         && let Ok(client) = state.app_client.installation(installation.id)
     {
+        let is_public = match client.repos(owner, repo).get().await {
+            Ok(meta) => !meta.private.unwrap_or(true),
+            Err(_) => false,
+        };
         let cfg = config::fetch_repo_config(&client, owner, repo).await;
+        if !is_public && !cfg.public_badges {
+            return Ok(Vec::new());
+        }
         if let Ok((content, Some(_))) =
             github::state::fetch_score_file_at(&client, owner, repo, &cfg.score_path).await
         {
