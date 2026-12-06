@@ -1,9 +1,9 @@
-use chrono::{DateTime, Utc};
-use octocrab::Octocrab;
-use tracing::info;
 use crate::engine::calculator::calculate_level;
 use crate::engine::classes::FuturisticClass;
 use crate::github::parser::{UserStats, get_default_score_file};
+use chrono::{DateTime, Utc};
+use octocrab::Octocrab;
+use tracing::info;
 
 pub fn update_user_stats(
     stats: &mut Vec<UserStats>,
@@ -32,7 +32,10 @@ pub fn update_user_stats(
     if !found {
         let (class, subclass) = match new_class_profile {
             Some((class, subclass)) => (class, subclass),
-            None => (FuturisticClass::BackendDeveloper, "General Developer".to_string()),
+            None => (
+                FuturisticClass::BackendDeveloper,
+                "General Developer".to_string(),
+            ),
         };
         let level = calculate_level(xp_to_add);
         stats.push(UserStats {
@@ -45,7 +48,7 @@ pub fn update_user_stats(
         });
     }
 
-    stats.sort_by(|a, b| b.xp.cmp(&a.xp));
+    stats.sort_by_key(|a| std::cmp::Reverse(a.xp));
 }
 
 pub async fn fetch_score_file(
@@ -74,7 +77,10 @@ pub async fn fetch_score_file(
             }
         }
         Err(octocrab::Error::GitHub { source, .. }) if source.status_code.as_u16() == 404 => {
-            info!("SCORE.md not found in {}/{} - initializing new file", owner, repo);
+            info!(
+                "SCORE.md not found in {}/{} - initializing new file",
+                owner, repo
+            );
             Ok((get_default_score_file(), None))
         }
         Err(e) => Err(e.into()),
@@ -135,7 +141,10 @@ where
         let (xp_to_add, new_class) = update_fn(&stats);
 
         if xp_to_add == 0 && new_class.is_none() {
-            info!("No XP earned and no class updates for @{} from this event", username);
+            info!(
+                "No XP earned and no class updates for @{} from this event",
+                username
+            );
             return Ok(());
         }
 
@@ -151,7 +160,10 @@ where
 
         match commit_score_file(client, owner, repo, &new_score_content, sha.as_deref()).await {
             Ok(_) => {
-                info!("Successfully committed SCORE.md after {} attempts", attempts);
+                info!(
+                    "Successfully committed SCORE.md after {} attempts",
+                    attempts
+                );
                 return Ok(());
             }
             Err(e) => {
@@ -164,7 +176,9 @@ where
                     return Err(e);
                 }
 
-                let is_transient = if let Some(octocrab::Error::GitHub { source, .. }) = e.downcast_ref::<octocrab::Error>() {
+                let is_transient = if let Some(octocrab::Error::GitHub { source, .. }) =
+                    e.downcast_ref::<octocrab::Error>()
+                {
                     let status = source.status_code.as_u16();
                     status == 409 || status == 422 || (500..600).contains(&status)
                 } else {

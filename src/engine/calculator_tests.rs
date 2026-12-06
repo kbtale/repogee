@@ -1,6 +1,6 @@
 #[cfg(test)]
 mod tests {
-    use crate::engine::calculator::{calculate_level, calculate_streak_tier, StreakTier};
+    use crate::engine::calculator::{StreakTier, calculate_level, calculate_streak_tier};
     use chrono::{Duration, Utc};
 
     #[test]
@@ -15,8 +15,11 @@ mod tests {
     fn test_calculate_streak_tier() {
         let now = Utc::now();
         assert_eq!(calculate_streak_tier(None), StreakTier::None);
-        
+
         let active_recently = now - Duration::hours(12);
-        assert_eq!(calculate_streak_tier(Some(active_recently)), StreakTier::Tier1);
+        assert_eq!(
+            calculate_streak_tier(Some(active_recently)),
+            StreakTier::Tier1
+        );
     }
 }
