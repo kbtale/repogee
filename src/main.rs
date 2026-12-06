@@ -530,15 +530,16 @@ async fn main() {
     let client_secret = std::env::var("GITHUB_CLIENT_SECRET").unwrap_or_default();
     let base_url =
         std::env::var("BASE_URL").unwrap_or_else(|_| format!("http://localhost:{}", port));
-    let frontend_url =
-        std::env::var("FRONTEND_URL").unwrap_or_else(|_| "http://localhost:5173".to_string());
+    let frontend_url = std::env::var("FRONTEND_URL").unwrap_or_else(|_| base_url.clone());
+    let dashboard_dist =
+        std::env::var("DASHBOARD_DIST_DIR").unwrap_or_else(|_| "dashboard/dist".to_string());
 
     let state = AppState {
         webhook_secret,
         app_client,
         client_id,
         client_secret,
-        base_url,
+        base_url: base_url.clone(),
         frontend_url: frontend_url.clone(),
         oauth_states: OAuthStateStore::new(),
         sessions: SessionStore::new(),
@@ -546,10 +547,12 @@ async fn main() {
     };
 
     let mut allowed_origins = vec![HeaderValue::from_static("http://localhost:5173")];
-    if let Ok(parsed_origin) = frontend_url.parse::<HeaderValue>()
-        && !allowed_origins.contains(&parsed_origin)
-    {
-        allowed_origins.push(parsed_origin);
+    for origin in [&frontend_url, &base_url] {
+        if let Ok(parsed_origin) = origin.parse::<HeaderValue>()
+            && !allowed_origins.contains(&parsed_origin)
+        {
+            allowed_origins.push(parsed_origin);
+        }
     }
 
     let cors = tower_http::cors::CorsLayer::new()
@@ -562,7 +565,7 @@ async fn main() {
         .allow_headers(vec![AUTHORIZATION, CONTENT_TYPE, COOKIE])
         .allow_credentials(true);
 
-    let app = Router::new()
+    let mut app = Router::new()
         .route("/health", get(health_check))
         .route("/webhook", post(handle_webhook))
         .route("/login", get(login_handler))
@@ -596,6 +599,15 @@ async fn main() {
         )
         .layer(cors)
         .with_state(state);
+
+    let dist_path = std::path::PathBuf::from(&dashboard_dist);
+    let index_path = dist_path.join("index.html");
+    if index_path.exists() {
+        info!("Serving dashboard SPA from {}", dist_path.display());
+        let spa_service = tower_http::services::ServeDir::new(&dist_path)
+            .not_found_service(tower_http::services::ServeFile::new(index_path));
+        app = app.fallback_service(spa_service);
+    }
 
     let addr_str = format!("0.0.0.0:{}", port);
     let addr: SocketAddr = addr_str.parse().expect("Invalid bind address");
