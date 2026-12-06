@@ -3,6 +3,10 @@ use octocrab::Octocrab;
 use std::fs;
 use tracing::info;
 
+pub fn normalize_private_key_pem(raw: &str) -> String {
+    raw.trim().trim_matches('"').replace("\\n", "\n")
+}
+
 pub fn init_app_client() -> Result<Octocrab, anyhow::Error> {
     let app_id_str = std::env::var("GITHUB_APP_ID")
         .map_err(|_| anyhow::anyhow!("GITHUB_APP_ID environment variable is not set"))?;
@@ -11,7 +15,7 @@ pub fn init_app_client() -> Result<Octocrab, anyhow::Error> {
         .map_err(|e| anyhow::anyhow!("GITHUB_APP_ID is not a valid u64: {}", e))?;
 
     let key_contents = if let Ok(env_key) = std::env::var("GITHUB_PRIVATE_KEY") {
-        env_key.trim_matches('"').as_bytes().to_vec()
+        normalize_private_key_pem(&env_key).into_bytes()
     } else {
         let key_path = std::env::var("GITHUB_PRIVATE_KEY_PATH").map_err(|_| {
             anyhow::anyhow!("Either GITHUB_PRIVATE_KEY or GITHUB_PRIVATE_KEY_PATH must be set")
@@ -41,4 +45,20 @@ pub async fn get_installation_client(
         .await?;
 
     Ok(installation_client)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn normalizes_quoted_escaped_newline_pem() {
+        let input =
+            r#""-----BEGIN RSA PRIVATE KEY-----\nLINE1\nLINE2\n-----END RSA PRIVATE KEY-----""#;
+        let normalized = normalize_private_key_pem(input);
+        assert_eq!(
+            normalized,
+            "-----BEGIN RSA PRIVATE KEY-----\nLINE1\nLINE2\n-----END RSA PRIVATE KEY-----"
+        );
+    }
 }

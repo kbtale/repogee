@@ -1,3 +1,4 @@
+#[allow(dead_code)]
 pub fn format_progress_bar(xp: u32, next_level_xp: u32) -> String {
     if next_level_xp == 0 {
         return "██████████ 100%".to_string();

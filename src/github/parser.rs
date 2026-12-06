@@ -12,6 +12,18 @@ pub struct UserStats {
     pub last_active: Option<DateTime<Utc>>,
 }
 
+fn is_markdown_separator_cell(cell: &str) -> bool {
+    !cell.is_empty() && cell.chars().all(|c| c == '-' || c == ':')
+}
+
+fn sanitize_table_cell(value: &str) -> String {
+    value
+        .replace('|', " ")
+        .replace(['\r', '\n'], " ")
+        .trim()
+        .to_string()
+}
+
 pub fn parse_score_file(content: &str) -> Vec<UserStats> {
     let mut stats = Vec::new();
 
@@ -30,7 +42,7 @@ pub fn parse_score_file(content: &str) -> Vec<UserStats> {
             let last_active_raw = parts.get(5).copied().unwrap_or("N/A");
 
             if username_raw.eq_ignore_ascii_case("username")
-                || username_raw.starts_with("---")
+                || is_markdown_separator_cell(username_raw)
                 || username_raw.is_empty()
             {
                 continue;
@@ -87,7 +99,9 @@ pub fn generate_score_file(stats: &[UserStats]) -> String {
     let mut md = String::new();
 
     md.push_str("# 🏆 Repogee Leaderboard\n\n");
-    md.push_str("Gamifying repository activity using Rust, serverless architecture, and GitHub webhooks.\n\n");
+    md.push_str(
+        "Gamifying repository activity using Rust, serverless architecture, and GitHub webhooks.\n\n",
+    );
 
     md.push_str("| Username | Class | Level | XP | Last Active |\n");
     md.push_str("| --- | --- | --- | --- | --- |\n");
@@ -98,11 +112,14 @@ pub fn generate_score_file(stats: &[UserStats]) -> String {
             None => "N/A".to_string(),
         };
 
+        let safe_username = sanitize_table_cell(&user.username);
+        let safe_subclass = sanitize_table_cell(&user.subclass);
+
         md.push_str(&format!(
             "| @{} | {}: {} | {} | {} | {} |\n",
-            user.username,
+            safe_username,
             user.class.as_str(),
-            user.subclass,
+            safe_subclass,
             user.level,
             user.xp,
             last_active_str
@@ -153,6 +170,20 @@ mod tests {
         }
 
         #[test]
+        fn ignores_aligned_markdown_separator_rows() {
+            let content = "\
+# Repogee Leaderboard
+
+| Username | Class | Level | XP | Last Active |
+| :--- | :---: | ---: | ---: | :--- |
+| @alice | Systems Engineer: Rust Vanguard | 6 | 600 | N/A |
+";
+            let stats = parse_score_file(content);
+            assert_eq!(stats.len(), 1);
+            assert_eq!(stats[0].username, "alice");
+        }
+
+        #[test]
         fn generates_correct_markdown_for_stats() {
             let stats = vec![UserStats {
                 username: "charlie".to_string(),
@@ -166,6 +197,22 @@ mod tests {
             assert!(
                 generated.contains("| @charlie | Frontend Artisan: Architecture | 2 | 200 | N/A |")
             );
+        }
+
+        #[test]
+        fn sanitizes_pipes_and_newlines_in_generated_rows() {
+            let stats = vec![UserStats {
+                username: "bad|user\nname".to_string(),
+                class: FuturisticClass::SystemsEngineer,
+                subclass: "Rust|Vanguard".to_string(),
+                level: 1,
+                xp: 20,
+                last_active: None,
+            }];
+            let generated = generate_score_file(&stats);
+            let parsed = parse_score_file(&generated);
+            assert_eq!(parsed.len(), 1);
+            assert_eq!(parsed[0].username, "bad user name");
         }
     }
 }

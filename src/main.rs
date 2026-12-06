@@ -8,15 +8,26 @@ mod types;
 use axum::{
     Router,
     extract::{Query, State},
-    http::{HeaderMap, StatusCode},
-    response::IntoResponse,
+    http::{
+        HeaderMap, HeaderValue, StatusCode,
+        header::{
+            AUTHORIZATION, CACHE_CONTROL, CONTENT_SECURITY_POLICY, CONTENT_TYPE, COOKIE,
+            SET_COOKIE, X_CONTENT_TYPE_OPTIONS,
+        },
+    },
+    response::{IntoResponse, Redirect, Response},
     routing::{get, post},
 };
 use chrono::Utc;
 use std::net::SocketAddr;
 use tracing::{error, info, warn};
 
-use security::VerifiedWebhookPayload;
+use security::{
+    OAUTH_STATE_COOKIE_NAME, OAUTH_STATE_TTL_SECS, OAuthStateStore, SESSION_COOKIE_NAME,
+    SESSION_TTL_SECS, SessionStore, VerifiedWebhookPayload, WebhookDeliveryCache,
+    build_cookie_header, extract_cookie_value, is_bot_account, is_repogee_only_push,
+    validate_repo_slug,
+};
 use types::{
     CommitCommentEvent, DiscussionCommentEvent, DiscussionEvent, GollumEvent, IssueCommentEvent,
     IssuesEvent, PullRequestEvent, PullRequestReviewCommentEvent, PullRequestReviewEvent,
@@ -30,6 +41,85 @@ pub struct AppState {
     pub client_id: String,
     pub client_secret: String,
     pub base_url: String,
+    pub frontend_url: String,
+    pub oauth_states: OAuthStateStore,
+    pub sessions: SessionStore,
+    pub deliveries: WebhookDeliveryCache,
+}
+
+impl AppState {
+    fn uses_secure_cookies(&self) -> bool {
+        self.base_url.starts_with("https://") || self.frontend_url.starts_with("https://")
+    }
+}
+
+fn extract_caller_token(state: &AppState, headers: &HeaderMap) -> Option<String> {
+    if let Some(session_id) = extract_cookie_value(headers, SESSION_COOKIE_NAME)
+        && let Some(token) = state.sessions.get_token(&session_id)
+    {
+        return Some(token);
+    }
+
+    headers
+        .get(AUTHORIZATION)
+        .and_then(|h| h.to_str().ok())
+        .and_then(|h| h.strip_prefix("Bearer "))
+        .map(str::trim)
+        .filter(|t| !t.is_empty())
+        .map(ToString::to_string)
+}
+
+async fn verify_repo_write_permission(
+    token: &str,
+    owner: &str,
+    repo: &str,
+) -> Result<String, (StatusCode, String)> {
+    let user_client = octocrab::Octocrab::builder()
+        .personal_token(token.to_string())
+        .build()
+        .map_err(|e| {
+            error!("Failed to build user GitHub client: {}", e);
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Internal authentication error".to_string(),
+            )
+        })?;
+
+    let current_user = user_client.current().user().await.map_err(|_| {
+        (
+            StatusCode::UNAUTHORIZED,
+            "Invalid or expired GitHub session".to_string(),
+        )
+    })?;
+
+    let repo_info = user_client.repos(owner, repo).get().await.map_err(|e| {
+        warn!(
+            "User @{} failed repository permission lookup for {}/{}: {}",
+            current_user.login, owner, repo, e
+        );
+        (
+            StatusCode::FORBIDDEN,
+            "You do not have write access to this repository".to_string(),
+        )
+    })?;
+
+    let has_write_access = repo_info
+        .permissions
+        .as_ref()
+        .is_some_and(|p| p.admin || p.push);
+
+    if !has_write_access {
+        warn!(
+            "Denied mutation on {}/{} for @{}: missing admin/push permission",
+            owner, repo, current_user.login
+        );
+        return Err((
+            StatusCode::FORBIDDEN,
+            "Admin or push permission on this repository is required".to_string(),
+        ));
+    }
+
+    Ok(current_user.login)
 }
 
 fn parse_git_name_status(stdout: &str) -> Vec<types::ChangedFile> {
@@ -150,7 +240,7 @@ async fn run_local_cli() -> Result<(), anyhow::Error> {
             let is_merged = event.pull_request.merged.unwrap_or(false);
             let username = resolve_pr_actor(&event);
 
-            if cfg.should_ignore_actor(&username) {
+            if cfg.should_ignore_actor(&username) || is_bot_account(&username, &[]) {
                 info!("Ignoring configured actor @{}", username);
                 return Ok(());
             }
@@ -200,7 +290,7 @@ async fn run_local_cli() -> Result<(), anyhow::Error> {
             let username = resolve_issue_actor(&event);
             let is_completed = event.issue.state_reason.as_deref() == Some("completed");
 
-            if cfg.should_ignore_actor(&username) {
+            if cfg.should_ignore_actor(&username) || is_bot_account(&username, &[]) {
                 info!("Ignoring configured actor @{}", username);
                 return Ok(());
             }
@@ -232,9 +322,10 @@ async fn run_local_cli() -> Result<(), anyhow::Error> {
             }
 
             let username = event.comment.user.login.clone();
-            if cfg.should_ignore_actor(&username) {
+            if cfg.should_ignore_actor(&username) || is_bot_account(&username, &[]) {
                 return Ok(());
             }
+
             let last_active = stats
                 .iter()
                 .find(|u| u.username.eq_ignore_ascii_case(&username))
@@ -253,9 +344,10 @@ async fn run_local_cli() -> Result<(), anyhow::Error> {
             }
 
             let username = event.review.user.login.clone();
-            if cfg.should_ignore_actor(&username) {
+            if cfg.should_ignore_actor(&username) || is_bot_account(&username, &[]) {
                 return Ok(());
             }
+
             let last_active = stats
                 .iter()
                 .find(|u| u.username.eq_ignore_ascii_case(&username))
@@ -270,7 +362,14 @@ async fn run_local_cli() -> Result<(), anyhow::Error> {
                 .map_err(|e| anyhow::anyhow!("Failed to parse PushEvent: {:?}", e))?;
 
             let username = event.sender.login.clone();
-            if cfg.should_ignore_actor(&username) {
+            if cfg.should_ignore_actor(&username)
+                || is_bot_account(&username, &[])
+                || is_repogee_only_push(&event.commits)
+            {
+                info!(
+                    "Ignoring bot or Repogee-only push from @{}, exiting",
+                    username
+                );
                 return Ok(());
             }
 
@@ -302,7 +401,7 @@ async fn run_local_cli() -> Result<(), anyhow::Error> {
             let event: ReleaseEvent = serde_json::from_slice(&payload_bytes)
                 .map_err(|e| anyhow::anyhow!("Failed to parse ReleaseEvent: {:?}", e))?;
             let username = event.sender.login.clone();
-            if cfg.should_ignore_actor(&username) {
+            if cfg.should_ignore_actor(&username) || is_bot_account(&username, &[]) {
                 return Ok(());
             }
             let xp_to_add =
@@ -313,7 +412,7 @@ async fn run_local_cli() -> Result<(), anyhow::Error> {
             let event: GollumEvent = serde_json::from_slice(&payload_bytes)
                 .map_err(|e| anyhow::anyhow!("Failed to parse GollumEvent: {:?}", e))?;
             let username = event.sender.login.clone();
-            if cfg.should_ignore_actor(&username) {
+            if cfg.should_ignore_actor(&username) || is_bot_account(&username, &[]) {
                 return Ok(());
             }
             let xp_to_add =
@@ -326,7 +425,7 @@ async fn run_local_cli() -> Result<(), anyhow::Error> {
                     anyhow::anyhow!("Failed to parse PullRequestReviewCommentEvent: {:?}", e)
                 })?;
             let username = event.sender.login.clone();
-            if cfg.should_ignore_actor(&username) {
+            if cfg.should_ignore_actor(&username) || is_bot_account(&username, &[]) {
                 return Ok(());
             }
             let xp_to_add = engine::calculator::calculate_inline_comment_xp(&event.action);
@@ -336,7 +435,7 @@ async fn run_local_cli() -> Result<(), anyhow::Error> {
             let event: CommitCommentEvent = serde_json::from_slice(&payload_bytes)
                 .map_err(|e| anyhow::anyhow!("Failed to parse CommitCommentEvent: {:?}", e))?;
             let username = event.sender.login.clone();
-            if cfg.should_ignore_actor(&username) {
+            if cfg.should_ignore_actor(&username) || is_bot_account(&username, &[]) {
                 return Ok(());
             }
             let xp_to_add = engine::calculator::calculate_commit_comment_xp(&event.action);
@@ -346,7 +445,7 @@ async fn run_local_cli() -> Result<(), anyhow::Error> {
             let event: DiscussionEvent = serde_json::from_slice(&payload_bytes)
                 .map_err(|e| anyhow::anyhow!("Failed to parse DiscussionEvent: {:?}", e))?;
             let username = event.sender.login.clone();
-            if cfg.should_ignore_actor(&username) {
+            if cfg.should_ignore_actor(&username) || is_bot_account(&username, &[]) {
                 return Ok(());
             }
             let xp_to_add = engine::calculator::calculate_discussion_xp(&event.action);
@@ -356,7 +455,7 @@ async fn run_local_cli() -> Result<(), anyhow::Error> {
             let event: DiscussionCommentEvent = serde_json::from_slice(&payload_bytes)
                 .map_err(|e| anyhow::anyhow!("Failed to parse DiscussionCommentEvent: {:?}", e))?;
             let username = event.sender.login.clone();
-            if cfg.should_ignore_actor(&username) {
+            if cfg.should_ignore_actor(&username) || is_bot_account(&username, &[]) {
                 return Ok(());
             }
             let xp_to_add = engine::calculator::calculate_discussion_comment_xp(&event.action);
@@ -424,9 +523,13 @@ async fn main() {
     let app_client = github::client::init_app_client()
         .expect("Failed to initialize Octocrab App client during startup");
 
+    let port = std::env::var("PORT").unwrap_or_else(|_| "8080".to_string());
     let client_id = std::env::var("GITHUB_CLIENT_ID").unwrap_or_default();
     let client_secret = std::env::var("GITHUB_CLIENT_SECRET").unwrap_or_default();
-    let base_url = std::env::var("BASE_URL").expect("BASE_URL must be set");
+    let base_url =
+        std::env::var("BASE_URL").unwrap_or_else(|_| format!("http://localhost:{}", port));
+    let frontend_url =
+        std::env::var("FRONTEND_URL").unwrap_or_else(|_| "http://localhost:5173".to_string());
 
     let state = AppState {
         webhook_secret,
@@ -434,41 +537,44 @@ async fn main() {
         client_id,
         client_secret,
         base_url,
+        frontend_url: frontend_url.clone(),
+        oauth_states: OAuthStateStore::new(),
+        sessions: SessionStore::new(),
+        deliveries: WebhookDeliveryCache::new(),
     };
 
-    let frontend_url =
-        std::env::var("FRONTEND_URL").unwrap_or_else(|_| "http://localhost:5173".to_string());
+    let mut allowed_origins = vec![HeaderValue::from_static("http://localhost:5173")];
+    if let Ok(parsed_origin) = frontend_url.parse::<HeaderValue>()
+        && !allowed_origins.contains(&parsed_origin)
+    {
+        allowed_origins.push(parsed_origin);
+    }
 
     let cors = tower_http::cors::CorsLayer::new()
-        .allow_origin(vec![
-            axum::http::HeaderValue::from_static("http://localhost:5173"),
-            frontend_url.parse::<axum::http::HeaderValue>().unwrap(),
-        ])
+        .allow_origin(allowed_origins)
         .allow_methods(vec![
             axum::http::Method::GET,
             axum::http::Method::POST,
             axum::http::Method::DELETE,
         ])
-        .allow_headers(vec![
-            axum::http::header::AUTHORIZATION,
-            axum::http::header::CONTENT_TYPE,
-        ]);
+        .allow_headers(vec![AUTHORIZATION, CONTENT_TYPE, COOKIE])
+        .allow_credentials(true);
 
     let app = Router::new()
-        .without_v07_checks()
         .route("/health", get(health_check))
         .route("/webhook", post(handle_webhook))
         .route("/login", get(login_handler))
         .route("/callback", get(callback_handler))
+        .route("/api/me", get(me_handler))
+        .route("/api/logout", post(logout_handler))
         .route("/api/leaderboard", get(leaderboard_handler))
         .route("/api/repos", get(repos_handler))
         .route("/api/onboard", post(onboard_handler))
         .route("/api/offboard", post(offboard_handler))
-        .route("/api/badge/:username", get(badge_handler))
+        .route("/api/badge/{username}", get(badge_handler))
         .layer(cors)
         .with_state(state);
 
-    let port = std::env::var("PORT").unwrap_or_else(|_| "8080".to_string());
     let addr_str = format!("0.0.0.0:{}", port);
     let addr: SocketAddr = addr_str.parse().expect("Invalid bind address");
 
@@ -480,17 +586,47 @@ async fn main() {
         .expect("Server failed to run");
 }
 
-async fn login_handler(State(state): State<AppState>) -> impl IntoResponse {
+async fn login_handler(State(state): State<AppState>) -> Result<Response, (StatusCode, String)> {
+    if state.client_id.trim().is_empty() {
+        return Err((
+            StatusCode::SERVICE_UNAVAILABLE,
+            "GitHub OAuth is not configured on this server".to_string(),
+        ));
+    }
+
+    let oauth_state = state.oauth_states.issue().map_err(|e| {
+        error!("Failed to generate OAuth state: {}", e);
+        (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Failed to initialize login flow".to_string(),
+        )
+    })?;
+
+    let scopes = std::env::var("GITHUB_OAUTH_SCOPES").unwrap_or_else(|_| "read:user".to_string());
+    let encoded_scopes = scopes.replace(':', "%3A").replace(' ', "%20");
     let url = format!(
-        "https://github.com/login/oauth/authorize?client_id={}&scope=repo,read%3Auser,write%3Arepo_hook",
-        state.client_id
+        "https://github.com/login/oauth/authorize?client_id={}&state={}&scope={}",
+        state.client_id, oauth_state, encoded_scopes
     );
-    axum::response::Redirect::temporary(&url)
+
+    let state_cookie = build_cookie_header(
+        OAUTH_STATE_COOKIE_NAME,
+        &oauth_state,
+        OAUTH_STATE_TTL_SECS,
+        state.uses_secure_cookies(),
+    );
+
+    let mut response = Redirect::temporary(&url).into_response();
+    if let Ok(cookie_val) = HeaderValue::from_str(&state_cookie) {
+        response.headers_mut().append(SET_COOKIE, cookie_val);
+    }
+    Ok(response)
 }
 
 #[derive(serde::Deserialize)]
 pub struct CallbackQuery {
-    pub code: String,
+    pub code: Option<String>,
+    pub state: Option<String>,
 }
 
 #[derive(serde::Serialize)]
@@ -507,8 +643,37 @@ pub struct AccessTokenResponse {
 
 async fn callback_handler(
     State(state): State<AppState>,
+    headers: HeaderMap,
     Query(query): axum::extract::Query<CallbackQuery>,
-) -> impl IntoResponse {
+) -> Response {
+    let secure = state.uses_secure_cookies();
+    let clear_state_cookie = build_cookie_header(OAUTH_STATE_COOKIE_NAME, "", 0, secure);
+
+    let Some(code) = query.code.filter(|c| !c.is_empty()) else {
+        return redirect_with_cookies(
+            &format!("{}/?error=missing_code", state.frontend_url),
+            &[clear_state_cookie],
+        );
+    };
+
+    let Some(returned_state) = query.state.filter(|s| !s.is_empty()) else {
+        return redirect_with_cookies(
+            &format!("{}/?error=invalid_state", state.frontend_url),
+            &[clear_state_cookie],
+        );
+    };
+
+    let cookie_state = extract_cookie_value(&headers, OAUTH_STATE_COOKIE_NAME);
+    if cookie_state.as_deref() != Some(returned_state.as_str())
+        || !state.oauth_states.consume(&returned_state)
+    {
+        warn!("Rejected OAuth callback with invalid or mismatched CSRF state");
+        return redirect_with_cookies(
+            &format!("{}/?error=invalid_state", state.frontend_url),
+            &[clear_state_cookie],
+        );
+    }
+
     let client = reqwest::Client::new();
     let res = client
         .post("https://github.com/login/oauth/access_token")
@@ -516,32 +681,102 @@ async fn callback_handler(
         .json(&TokenRequest {
             client_id: state.client_id.clone(),
             client_secret: state.client_secret.clone(),
-            code: query.code.clone(),
+            code,
         })
         .send()
         .await;
 
-    let frontend_url =
-        std::env::var("FRONTEND_URL").unwrap_or_else(|_| "http://localhost:5173".to_string());
-
     match res {
-        Ok(response) => {
-            if let Ok(token_res) = response.json::<AccessTokenResponse>().await {
-                axum::response::Redirect::temporary(&format!(
-                    "{}/?token={}",
-                    frontend_url, token_res.access_token
-                ))
-            } else {
-                axum::response::Redirect::temporary(&format!(
-                    "{}/?error=token_parsing_failed",
-                    frontend_url
-                ))
-            }
-        }
-        Err(_) => {
-            axum::response::Redirect::temporary(&format!("{}/?error=auth_failed", frontend_url))
+        Ok(response) => match response.json::<AccessTokenResponse>().await {
+            Ok(token_res) => match state.sessions.create(token_res.access_token) {
+                Ok(session_id) => {
+                    let session_cookie = build_cookie_header(
+                        SESSION_COOKIE_NAME,
+                        &session_id,
+                        SESSION_TTL_SECS,
+                        secure,
+                    );
+                    redirect_with_cookies(
+                        &format!("{}/", state.frontend_url.trim_end_matches('/')),
+                        &[clear_state_cookie, session_cookie],
+                    )
+                }
+                Err(e) => {
+                    error!("Failed to create user session: {}", e);
+                    redirect_with_cookies(
+                        &format!("{}/?error=session_failed", state.frontend_url),
+                        &[clear_state_cookie],
+                    )
+                }
+            },
+            Err(_) => redirect_with_cookies(
+                &format!("{}/?error=token_parsing_failed", state.frontend_url),
+                &[clear_state_cookie],
+            ),
+        },
+        Err(_) => redirect_with_cookies(
+            &format!("{}/?error=auth_failed", state.frontend_url),
+            &[clear_state_cookie],
+        ),
+    }
+}
+
+fn redirect_with_cookies(target: &str, cookies: &[String]) -> Response {
+    let mut response = Redirect::temporary(target).into_response();
+    for cookie in cookies {
+        if let Ok(val) = HeaderValue::from_str(cookie) {
+            response.headers_mut().append(SET_COOKIE, val);
         }
     }
+    response
+}
+
+async fn me_handler(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+) -> Result<impl IntoResponse, (StatusCode, String)> {
+    let token = extract_caller_token(&state, &headers)
+        .ok_or_else(|| (StatusCode::UNAUTHORIZED, "Not authenticated".to_string()))?;
+
+    let octo = octocrab::Octocrab::builder()
+        .personal_token(token)
+        .build()
+        .map_err(|e| {
+            error!("Octocrab build failed: {}", e);
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Internal authentication error".to_string(),
+            )
+        })?;
+
+    let user = octo.current().user().await.map_err(|_| {
+        (
+            StatusCode::UNAUTHORIZED,
+            "Invalid or expired GitHub session".to_string(),
+        )
+    })?;
+
+    Ok(axum::Json(serde_json::json!({
+        "login": user.login,
+        "avatar_url": user.avatar_url.to_string(),
+        "name": user.name,
+    })))
+}
+
+async fn logout_handler(State(state): State<AppState>, headers: HeaderMap) -> Response {
+    if let Some(session_id) = extract_cookie_value(&headers, SESSION_COOKIE_NAME) {
+        state.sessions.remove(&session_id);
+    }
+    let clear_cookie = build_cookie_header(SESSION_COOKIE_NAME, "", 0, state.uses_secure_cookies());
+    let mut response = (
+        StatusCode::OK,
+        axum::Json(serde_json::json!({ "status": "logged_out" })),
+    )
+        .into_response();
+    if let Ok(val) = HeaderValue::from_str(&clear_cookie) {
+        response.headers_mut().append(SET_COOKIE, val);
+    }
+    response
 }
 
 #[derive(serde::Deserialize)]
@@ -550,37 +785,32 @@ pub struct LeaderboardQuery {
 }
 
 async fn leaderboard_handler(
+    State(state): State<AppState>,
     headers: HeaderMap,
     axum::extract::Query(query): axum::extract::Query<LeaderboardQuery>,
-) -> Result<impl IntoResponse, (axum::http::StatusCode, String)> {
-    let score_content = if let (Some(repo_full_name), Some(auth_header)) = (
-        query.repo,
-        headers.get("Authorization").and_then(|h| h.to_str().ok()),
-    ) {
-        if let Some(token) = auth_header.strip_prefix("Bearer ") {
-            let octo = octocrab::Octocrab::builder()
-                .personal_token(token.to_string())
-                .build()
-                .map_err(|e| {
-                    error!("Octocrab build failed: {}", e);
-                    (
-                        axum::http::StatusCode::INTERNAL_SERVER_ERROR,
-                        "Internal authentication error".to_string(),
-                    )
-                })?;
-            let parts: Vec<&str> = repo_full_name.split('/').collect();
-            if parts.len() == 2 {
-                let owner = parts[0];
-                let repo = parts[1];
-                match github::state::fetch_score_file(&octo, owner, repo).await {
-                    Ok((content, _)) => content,
-                    Err(_) => github::parser::get_default_score_file(),
-                }
-            } else {
-                github::parser::get_default_score_file()
-            }
-        } else {
-            github::parser::get_default_score_file()
+) -> Result<impl IntoResponse, (StatusCode, String)> {
+    let score_content = if let (Some(repo_full_name), Some(token)) =
+        (query.repo, extract_caller_token(&state, &headers))
+    {
+        let Some((owner, repo)) = validate_repo_slug(&repo_full_name) else {
+            return Err((
+                StatusCode::BAD_REQUEST,
+                "Invalid repository format".to_string(),
+            ));
+        };
+        let octo = octocrab::Octocrab::builder()
+            .personal_token(token)
+            .build()
+            .map_err(|e| {
+                error!("Octocrab build failed: {}", e);
+                (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "Internal authentication error".to_string(),
+                )
+            })?;
+        match github::state::fetch_score_file(&octo, owner, repo).await {
+            Ok((content, _)) => content,
+            Err(_) => github::parser::get_default_score_file(),
         }
     } else {
         let score_path =
@@ -610,32 +840,23 @@ pub struct GithubRepoInfo {
 }
 
 async fn repos_handler(
+    State(state): State<AppState>,
     headers: HeaderMap,
-) -> Result<impl IntoResponse, (axum::http::StatusCode, String)> {
-    let auth_header = headers
-        .get("Authorization")
-        .and_then(|h| h.to_str().ok())
-        .ok_or_else(|| {
-            (
-                axum::http::StatusCode::UNAUTHORIZED,
-                "Missing Authorization header".to_string(),
-            )
-        })?;
-
-    let token = auth_header.strip_prefix("Bearer ").ok_or_else(|| {
+) -> Result<impl IntoResponse, (StatusCode, String)> {
+    let token = extract_caller_token(&state, &headers).ok_or_else(|| {
         (
-            axum::http::StatusCode::BAD_REQUEST,
-            "Invalid Authorization token format".to_string(),
+            StatusCode::UNAUTHORIZED,
+            "Authentication required".to_string(),
         )
     })?;
 
     let octo = octocrab::Octocrab::builder()
-        .personal_token(token.to_string())
+        .personal_token(token)
         .build()
         .map_err(|e| {
             error!("Octocrab build failed: {}", e);
             (
-                axum::http::StatusCode::INTERNAL_SERVER_ERROR,
+                StatusCode::INTERNAL_SERVER_ERROR,
                 "Internal authentication error".to_string(),
             )
         })?;
@@ -649,7 +870,7 @@ async fn repos_handler(
         .map_err(|e| {
             error!("Failed to fetch user repos: {}", e);
             (
-                axum::http::StatusCode::INTERNAL_SERVER_ERROR,
+                StatusCode::INTERNAL_SERVER_ERROR,
                 "Failed to fetch repositories".to_string(),
             )
         })?;
@@ -697,12 +918,9 @@ async fn repos_handler(
         let octo = octo.clone();
         join_set.spawn(async move {
             let full_name = repo.full_name.clone().unwrap_or_default();
-            let parts: Vec<&str> = full_name.split('/').collect();
             let mut onboarded = false;
             let mut contributors_count = None;
-            if parts.len() == 2 {
-                let owner = parts[0];
-                let r_name = parts[1];
+            if let Some((owner, r_name)) = validate_repo_slug(&full_name) {
                 let res = octo
                     .repos(owner, r_name)
                     .get_content()
@@ -744,12 +962,14 @@ async fn repos_handler(
         }
     }
 
-    Ok((axum::http::StatusCode::OK, axum::Json(repos)))
+    Ok((StatusCode::OK, axum::Json(repos)))
 }
 
 #[derive(serde::Deserialize)]
 pub struct OnboardPayload {
     pub repo_full_name: String,
+    #[serde(default)]
+    pub mode: Option<String>,
 }
 
 async fn onboard_handler(
@@ -757,69 +977,23 @@ async fn onboard_handler(
     headers: HeaderMap,
     axum::Json(payload): axum::Json<OnboardPayload>,
 ) -> Result<impl IntoResponse, (StatusCode, String)> {
-    let auth_header = headers
-        .get("Authorization")
-        .and_then(|h| h.to_str().ok())
-        .ok_or_else(|| {
-            (
-                StatusCode::UNAUTHORIZED,
-                "Missing Authorization header".to_string(),
-            )
-        })?;
-
-    let _token = auth_header.strip_prefix("Bearer ").ok_or_else(|| {
+    let token = extract_caller_token(&state, &headers).ok_or_else(|| {
         (
-            StatusCode::BAD_REQUEST,
-            "Invalid Authorization token format".to_string(),
+            StatusCode::UNAUTHORIZED,
+            "Authentication required".to_string(),
         )
     })?;
 
-    let parts: Vec<&str> = payload.repo_full_name.split('/').collect();
-    if parts.len() != 2 {
+    let Some((owner, repo)) = validate_repo_slug(&payload.repo_full_name) else {
         return Err((
             StatusCode::BAD_REQUEST,
             "Invalid repo_full_name format".to_string(),
         ));
-    }
-    let owner = parts[0];
-    let repo = parts[1];
+    };
 
-    let app_id_str = std::env::var("GITHUB_APP_ID").map_err(|_| {
-        (
-            StatusCode::INTERNAL_SERVER_ERROR,
-            "GITHUB_APP_ID not set".to_string(),
-        )
-    })?;
-    let app_id = app_id_str.parse::<u64>().map_err(|_| {
-        (
-            StatusCode::INTERNAL_SERVER_ERROR,
-            "GITHUB_APP_ID is not a valid number".to_string(),
-        )
-    })?;
-    let private_key_pem = std::env::var("GITHUB_PRIVATE_KEY").map_err(|_| {
-        (
-            StatusCode::INTERNAL_SERVER_ERROR,
-            "GITHUB_PRIVATE_KEY not set".to_string(),
-        )
-    })?;
-    let private_key_pem = private_key_pem.trim_matches('"');
-    let key = jsonwebtoken::EncodingKey::from_rsa_pem(private_key_pem.as_bytes()).map_err(|e| {
-        error!("Invalid private key: {}", e);
-        (
-            StatusCode::INTERNAL_SERVER_ERROR,
-            "Internal configuration error".to_string(),
-        )
-    })?;
-    let app_client = octocrab::Octocrab::builder()
-        .app(octocrab::models::AppId(app_id), key)
-        .build()
-        .map_err(|e| {
-            error!("Failed to build app client: {}", e);
-            (
-                StatusCode::INTERNAL_SERVER_ERROR,
-                "Internal configuration error".to_string(),
-            )
-        })?;
+    let caller_login = verify_repo_write_permission(&token, owner, repo).await?;
+
+    let app_client = &state.app_client;
     let installation = match app_client
         .apps()
         .get_repository_installation(owner, repo)
@@ -833,7 +1007,8 @@ async fn onboard_handler(
                 false
             };
             if is_404 {
-                let mut install_url = "https://github.com/apps/repogee".to_string();
+                let mut install_url =
+                    "https://github.com/apps/repogee/installations/new".to_string();
                 if let Ok(app_info) = app_client
                     .get::<serde_json::Value, _, _>("/app", None::<&()>)
                     .await
@@ -849,10 +1024,12 @@ async fn onboard_handler(
                 {
                     install_url = matching_inst.html_url.clone().unwrap_or(install_url);
                 }
-                let body = format!(
-                    "{{\"error\":\"not_installed\",\"message\":\"The GitHub App is not installed on this repository.\",\"install_url\":\"{}\"}}",
-                    install_url
-                );
+                let body = serde_json::json!({
+                    "error": "not_installed",
+                    "message": "The GitHub App is not installed on this repository.",
+                    "install_url": install_url
+                })
+                .to_string();
                 return Err((StatusCode::FORBIDDEN, body));
             }
             error!("Failed to get repository installation: {}", e);
@@ -862,6 +1039,7 @@ async fn onboard_handler(
             ));
         }
     };
+
     let octo = app_client.installation(installation.id).map_err(|e| {
         error!("Failed to build installation client: {}", e);
         (
@@ -892,15 +1070,6 @@ async fn onboard_handler(
             }
         };
 
-    let mut user_login = None;
-    if let Ok(user_client) = octocrab::Octocrab::builder()
-        .personal_token(_token.to_string())
-        .build()
-        && let Ok(user) = user_client.current().user().await
-    {
-        user_login = Some(user.login);
-    }
-
     let default_seed_profile = match octo.repos(owner, repo).get().await {
         Ok(repo_meta) => repo_meta
             .language
@@ -925,6 +1094,9 @@ async fn onboard_handler(
             );
             for contributor in contrib_page.items {
                 let username = contributor.author.login.clone();
+                if is_bot_account(&username, &[]) {
+                    continue;
+                }
                 let api_contributions = contributor.contributions;
                 let api_xp = api_contributions * 20;
 
@@ -958,33 +1130,18 @@ async fn onboard_handler(
     }
 
     if user_stats.is_empty() {
-        if let Some(username) = user_login {
-            info!(
-                "User stats is empty after contributors fetch; seeding with onboarding user {}",
-                username
-            );
-            user_stats.push(github::parser::UserStats {
-                username,
-                class: default_seed_profile.0,
-                subclass: default_seed_profile.1.clone(),
-                level: 1,
-                xp: 20,
-                last_active: None,
-            });
-        } else {
-            info!(
-                "User stats is empty and user login not fetched; seeding with repo owner {}",
-                owner
-            );
-            user_stats.push(github::parser::UserStats {
-                username: owner.to_string(),
-                class: default_seed_profile.0,
-                subclass: default_seed_profile.1,
-                level: 1,
-                xp: 20,
-                last_active: None,
-            });
-        }
+        info!(
+            "User stats is empty after contributors fetch; seeding with onboarding user {}",
+            caller_login
+        );
+        user_stats.push(github::parser::UserStats {
+            username: caller_login,
+            class: default_seed_profile.0,
+            subclass: default_seed_profile.1,
+            level: 1,
+            xp: 20,
+            last_active: None,
+        });
     }
 
     user_stats.sort_by_key(|a| std::cmp::Reverse(a.xp));
@@ -996,7 +1153,7 @@ async fn onboard_handler(
             octo.repos(owner, repo)
                 .update_file(
                     content_path,
-                    "chore: update repogee SCORE.md",
+                    "chore: update repogee SCORE.md [skip ci]",
                     updated_score,
                     sha,
                 )
@@ -1007,7 +1164,7 @@ async fn onboard_handler(
             octo.repos(owner, repo)
                 .create_file(
                     content_path,
-                    "chore: initialize repogee SCORE.md",
+                    "chore: initialize repogee SCORE.md [skip ci]",
                     updated_score,
                 )
                 .send()
@@ -1018,131 +1175,78 @@ async fn onboard_handler(
     if let Err(e) = save_res {
         error!("Failed to save SCORE.md in {}/{}: {}", owner, repo, e);
         return Err((
-            axum::http::StatusCode::INTERNAL_SERVER_ERROR,
+            StatusCode::INTERNAL_SERVER_ERROR,
             "Failed to save leaderboard file".to_string(),
         ));
     }
 
-    let workflow_path = ".github/workflows/repogee.yml";
-    let workflow_content = "name: Repogee Leaderboard\n\non:\n  pull_request:\n    types: [opened, closed]\n  issues:\n    types: [opened, closed]\n  issue_comment:\n    types: [created]\n  push:\n    branches: [main]\n\npermissions:\n  contents: write\n\njobs:\n  gamify:\n    runs-on: ubuntu-latest\n    steps:\n      - name: Checkout Code\n        uses: actions/checkout@v4\n        with:\n          fetch-depth: 0\n\n      - name: Run Repogee Leaderboard\n        uses: kbtale/repogee@main\n";
+    let selected_mode = payload.mode.as_deref().unwrap_or("app");
+    if selected_mode == "action" {
+        let workflow_path = ".github/workflows/repogee.yml";
+        let workflow_content = "name: Repogee Leaderboard\n\non:\n  pull_request:\n    types: [opened, closed]\n  issues:\n    types: [opened, closed]\n  issue_comment:\n    types: [created]\n  pull_request_review:\n    types: [submitted]\n  push:\n    branches: [main]\n\npermissions:\n  contents: write\n\njobs:\n  gamify:\n    runs-on: ubuntu-latest\n    steps:\n      - name: Checkout Code\n        uses: actions/checkout@v7\n        with:\n          fetch-depth: 0\n\n      - name: Run Repogee Leaderboard\n        uses: kbtale/repogee@v1\n";
 
-    let workflow_res = octo
-        .repos(owner, repo)
-        .get_content()
-        .path(workflow_path)
-        .send()
-        .await;
+        let workflow_res = octo
+            .repos(owner, repo)
+            .get_content()
+            .path(workflow_path)
+            .send()
+            .await;
 
-    match workflow_res {
-        Ok(content_items) => {
-            if let Some(file_content) = content_items.items.first() {
-                let current_content = file_content.decoded_content();
-                let needs_update = match current_content {
-                    Some(decoded) => decoded != workflow_content,
-                    None => true,
-                };
-                if needs_update
-                    && let Err(e) = octo
-                        .repos(owner, repo)
-                        .update_file(
-                            workflow_path,
-                            "chore: update repogee workflow",
-                            workflow_content,
-                            file_content.sha.clone(),
-                        )
-                        .send()
-                        .await
+        match workflow_res {
+            Ok(content_items) => {
+                if let Some(file_content) = content_items.items.first() {
+                    let current_content = file_content.decoded_content();
+                    let needs_update = match current_content {
+                        Some(decoded) => decoded != workflow_content,
+                        None => true,
+                    };
+                    if needs_update
+                        && let Err(e) = octo
+                            .repos(owner, repo)
+                            .update_file(
+                                workflow_path,
+                                "chore: update repogee workflow",
+                                workflow_content,
+                                file_content.sha.clone(),
+                            )
+                            .send()
+                            .await
+                    {
+                        error!("Failed to update repogee.yml in {}/{}: {}", owner, repo, e);
+                        return Err((
+                            StatusCode::INTERNAL_SERVER_ERROR,
+                            "Failed to update repository integration workflow".to_string(),
+                        ));
+                    }
+                }
+            }
+            Err(_) => {
+                if let Err(e) = octo
+                    .repos(owner, repo)
+                    .create_file(
+                        workflow_path,
+                        "chore: create repogee workflow",
+                        workflow_content,
+                    )
+                    .send()
+                    .await
                 {
-                    error!("Failed to update repogee.yml in {}/{}: {}", owner, repo, e);
+                    error!("Failed to create repogee.yml in {}/{}: {}", owner, repo, e);
                     return Err((
-                        axum::http::StatusCode::INTERNAL_SERVER_ERROR,
-                        "Failed to update repository integration workflow".to_string(),
+                        StatusCode::INTERNAL_SERVER_ERROR,
+                        "Failed to create repository integration workflow".to_string(),
                     ));
                 }
             }
         }
-        Err(_) => {
-            if let Err(e) = octo
-                .repos(owner, repo)
-                .create_file(
-                    workflow_path,
-                    "chore: create repogee workflow",
-                    workflow_content,
-                )
-                .send()
-                .await
-            {
-                error!("Failed to create repogee.yml in {}/{}: {}", owner, repo, e);
-                return Err((
-                    axum::http::StatusCode::INTERNAL_SERVER_ERROR,
-                    "Failed to create repository integration workflow".to_string(),
-                ));
-            }
-        }
     }
-
-    let webhook_url = format!("{}/webhook", state.base_url);
-    let hook_config = octocrab::models::hooks::Config {
-        url: webhook_url.clone(),
-        content_type: Some(octocrab::models::hooks::ContentType::Json),
-        insecure_ssl: None,
-        secret: Some(state.webhook_secret.clone()),
-    };
-
-    let hook = octocrab::models::hooks::Hook {
-        name: "web".to_string(),
-        active: true,
-        events: vec![
-            octocrab::models::webhook_events::WebhookEventType::PullRequest,
-            octocrab::models::webhook_events::WebhookEventType::Issues,
-            octocrab::models::webhook_events::WebhookEventType::IssueComment,
-            octocrab::models::webhook_events::WebhookEventType::PullRequestReview,
-            octocrab::models::webhook_events::WebhookEventType::Push,
-        ],
-        config: hook_config,
-        ..octocrab::models::hooks::Hook::default()
-    };
-
-    let webhook_status = match octo.repos(owner, repo).create_hook(hook).await {
-        Ok(created_hook) => {
-            info!(
-                "Created webhook in {}/{} (id: {})",
-                owner, repo, created_hook.id
-            );
-            "created"
-        }
-        Err(e) => {
-            if let octocrab::Error::GitHub { source, .. } = &e {
-                if source.status_code.as_u16() == 422 {
-                    info!("Webhook already exists in {}/{}", owner, repo);
-                    "already_exists"
-                } else {
-                    warn!(
-                        "Failed to create webhook in {}/{}: {}",
-                        owner,
-                        repo,
-                        e.to_string()
-                    );
-                    "failed"
-                }
-            } else {
-                warn!(
-                    "Failed to create webhook in {}/{}: {}",
-                    owner,
-                    repo,
-                    e.to_string()
-                );
-                "failed"
-            }
-        }
-    };
 
     Ok((
         StatusCode::OK,
         axum::Json(serde_json::json!({
             "status": "success",
+            "mode": selected_mode,
             "score_created": score_created,
-            "webhook_status": webhook_status,
         })),
     ))
 }
@@ -1152,69 +1256,23 @@ async fn offboard_handler(
     headers: HeaderMap,
     axum::Json(payload): axum::Json<OnboardPayload>,
 ) -> Result<impl IntoResponse, (StatusCode, String)> {
-    let auth_header = headers
-        .get("Authorization")
-        .and_then(|h| h.to_str().ok())
-        .ok_or_else(|| {
-            (
-                StatusCode::UNAUTHORIZED,
-                "Missing Authorization header".to_string(),
-            )
-        })?;
-
-    let _token = auth_header.strip_prefix("Bearer ").ok_or_else(|| {
+    let token = extract_caller_token(&state, &headers).ok_or_else(|| {
         (
-            StatusCode::BAD_REQUEST,
-            "Invalid Authorization token format".to_string(),
+            StatusCode::UNAUTHORIZED,
+            "Authentication required".to_string(),
         )
     })?;
 
-    let parts: Vec<&str> = payload.repo_full_name.split('/').collect();
-    if parts.len() != 2 {
+    let Some((owner, repo)) = validate_repo_slug(&payload.repo_full_name) else {
         return Err((
             StatusCode::BAD_REQUEST,
             "Invalid repo_full_name format".to_string(),
         ));
-    }
-    let owner = parts[0];
-    let repo = parts[1];
+    };
 
-    let app_id_str = std::env::var("GITHUB_APP_ID").map_err(|_| {
-        (
-            StatusCode::INTERNAL_SERVER_ERROR,
-            "GITHUB_APP_ID not set".to_string(),
-        )
-    })?;
-    let app_id = app_id_str.parse::<u64>().map_err(|_| {
-        (
-            StatusCode::INTERNAL_SERVER_ERROR,
-            "GITHUB_APP_ID is not a valid number".to_string(),
-        )
-    })?;
-    let private_key_pem = std::env::var("GITHUB_PRIVATE_KEY").map_err(|_| {
-        (
-            StatusCode::INTERNAL_SERVER_ERROR,
-            "GITHUB_PRIVATE_KEY not set".to_string(),
-        )
-    })?;
-    let private_key_pem = private_key_pem.trim_matches('"');
-    let key = jsonwebtoken::EncodingKey::from_rsa_pem(private_key_pem.as_bytes()).map_err(|e| {
-        error!("Invalid private key: {}", e);
-        (
-            StatusCode::INTERNAL_SERVER_ERROR,
-            "Internal configuration error".to_string(),
-        )
-    })?;
-    let app_client = octocrab::Octocrab::builder()
-        .app(octocrab::models::AppId(app_id), key)
-        .build()
-        .map_err(|e| {
-            error!("Failed to build app client: {}", e);
-            (
-                StatusCode::INTERNAL_SERVER_ERROR,
-                "Internal configuration error".to_string(),
-            )
-        })?;
+    verify_repo_write_permission(&token, owner, repo).await?;
+
+    let app_client = &state.app_client;
     let installation = match app_client
         .apps()
         .get_repository_installation(owner, repo)
@@ -1269,7 +1327,7 @@ async fn offboard_handler(
             .repos(owner, repo)
             .delete_file(
                 content_path,
-                "chore: remove repogee SCORE.md",
+                "chore: remove repogee SCORE.md [skip ci]",
                 file_content.sha.clone(),
             )
             .send()
@@ -1360,6 +1418,18 @@ async fn handle_webhook(
                 "Missing X-GitHub-Event header".to_string(),
             )
         })?;
+
+    if let Some(delivery_id) = headers
+        .get("x-github-delivery")
+        .and_then(|h| h.to_str().ok())
+        && !state.deliveries.record_if_new(delivery_id)
+    {
+        info!("Ignoring duplicate webhook delivery {}", delivery_id);
+        return Ok((
+            StatusCode::ACCEPTED,
+            "Duplicate webhook delivery ignored".to_string(),
+        ));
+    }
 
     info!("Received X-GitHub-Event: {}", event_name);
 
@@ -1613,6 +1683,11 @@ async fn process_pull_request_event(
     let owner = &event.repository.owner.login;
     let repo = &event.repository.name;
 
+    if is_bot_account(&username, &[]) {
+        info!("Ignoring bot pull_request actor @{}", username);
+        return Ok(());
+    }
+
     if action != "opened"
         && action != "assigned"
         && action != "review_requested"
@@ -1727,6 +1802,11 @@ async fn process_issues_event(
     let repo = &event.repository.name;
     let is_completed = event.issue.state_reason.as_deref() == Some("completed");
 
+    if is_bot_account(&username, &[]) {
+        info!("Ignoring bot issues actor @{}", username);
+        return Ok(());
+    }
+
     if action != "opened" && action != "assigned" && !(action == "closed" && is_completed) {
         info!(
             "Issue action '{}' (completed={}) not tracked for XP, ignoring",
@@ -1791,6 +1871,11 @@ async fn process_issue_comment_event(
     }
 
     let username = &event.comment.user.login;
+    if is_bot_account(username, &[]) {
+        info!("Ignoring bot issue_comment actor @{}", username);
+        return Ok(());
+    }
+
     let owner = &event.repository.owner.login;
     let repo = &event.repository.name;
 
@@ -1836,6 +1921,11 @@ async fn process_pr_review_event(
     }
 
     let username = &event.review.user.login;
+    if is_bot_account(username, &[]) {
+        info!("Ignoring bot review actor @{}", username);
+        return Ok(());
+    }
+
     let owner = &event.repository.owner.login;
     let repo = &event.repository.name;
 
@@ -1876,6 +1966,14 @@ async fn process_push_event(
     let username = &event.sender.login;
     let owner = &event.repository.owner.login;
     let repo = &event.repository.name;
+
+    if is_bot_account(username, &[]) || is_repogee_only_push(&event.commits) {
+        info!(
+            "Ignoring bot or Repogee-only push in {}/{} from @{}",
+            owner, repo, username
+        );
+        return Ok(());
+    }
 
     let mut touched_files = std::collections::HashSet::new();
     for commit in &event.commits {
@@ -1936,6 +2034,9 @@ async fn process_release_event(
         return Ok(());
     }
     let username = &event.sender.login;
+    if is_bot_account(username, &[]) {
+        return Ok(());
+    }
     let owner = &event.repository.owner.login;
     let repo = &event.repository.name;
     let client = github::client::get_installation_client(&state.app_client, inst_id).await?;
@@ -1965,6 +2066,9 @@ async fn process_gollum_event(
     inst_id: u64,
 ) -> Result<(), anyhow::Error> {
     let username = &event.sender.login;
+    if is_bot_account(username, &[]) {
+        return Ok(());
+    }
     let owner = &event.repository.owner.login;
     let repo = &event.repository.name;
     let client = github::client::get_installation_client(&state.app_client, inst_id).await?;
@@ -1999,6 +2103,9 @@ async fn process_pr_review_comment_event(
         return Ok(());
     }
     let username = &event.sender.login;
+    if is_bot_account(username, &[]) {
+        return Ok(());
+    }
     let owner = &event.repository.owner.login;
     let repo = &event.repository.name;
     let client = github::client::get_installation_client(&state.app_client, inst_id).await?;
@@ -2035,6 +2142,9 @@ async fn process_commit_comment_event(
         return Ok(());
     }
     let username = &event.sender.login;
+    if is_bot_account(username, &[]) {
+        return Ok(());
+    }
     let owner = &event.repository.owner.login;
     let repo = &event.repository.name;
     let client = github::client::get_installation_client(&state.app_client, inst_id).await?;
@@ -2068,6 +2178,9 @@ async fn process_discussion_event(
         return Ok(());
     }
     let username = &event.sender.login;
+    if is_bot_account(username, &[]) {
+        return Ok(());
+    }
     let owner = &event.repository.owner.login;
     let repo = &event.repository.name;
     let client = github::client::get_installation_client(&state.app_client, inst_id).await?;
@@ -2104,6 +2217,9 @@ async fn process_discussion_comment_event(
         return Ok(());
     }
     let username = &event.sender.login;
+    if is_bot_account(username, &[]) {
+        return Ok(());
+    }
     let owner = &event.repository.owner.login;
     let repo = &event.repository.name;
     let client = github::client::get_installation_client(&state.app_client, inst_id).await?;
@@ -2157,8 +2273,13 @@ async fn badge_handler(
 
     (
         [
-            (axum::http::header::CONTENT_TYPE, "image/svg+xml"),
-            (axum::http::header::CACHE_CONTROL, "max-age=300"),
+            (CONTENT_TYPE, "image/svg+xml"),
+            (CACHE_CONTROL, "max-age=300"),
+            (X_CONTENT_TYPE_OPTIONS, "nosniff"),
+            (
+                CONTENT_SECURITY_POLICY,
+                "default-src 'none'; style-src 'unsafe-inline'",
+            ),
         ],
         svg,
     )
