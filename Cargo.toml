@@ -4,21 +4,22 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
-anyhow = "1.0.102"
+anyhow = "1.0.104"
 axum = "0.8.9"
-chrono = "0.4.44"
+chrono = "0.4.45"
 dotenvy = "0.15.7"
+getrandom = "0.3.4"
 hex = "0.4.3"
 hmac = "0.13.0"
 jsonwebtoken = "10.4.0"
-octocrab = "0.51.0"
-reqwest = { version = "0.13.4", features = ["json"] }
-serde = { version = "1.0.228", features = ["derive"] }
-serde_json = "1.0.150"
-sha2 = "0.11.0"
-tokio = { version = "1.52.3", features = ["full"] }
-tower-http = { version = "0.6.11", features = ["cors", "fs"] }
+octocrab = "0.54.6"
+reqwest = { version = "0.13.5", features = ["json"] }
+rustls = { version = "0.23.48", features = ["aws_lc_rs"] }
+serde = { version = "1.0.229", features = ["derive"] }
+serde-saphyr = "2.2.0"
+serde_json = "1.0.154"
+sha2 = "0.11.3"
+tokio = { version = "1.54.1", features = ["full"] }
+tower-http = { version = "0.7.1", features = ["cors", "fs"] }
 tracing = "0.1.44"
 tracing-subscriber = "0.3.23"
-rustls = { version = "0.23.40", features = ["ring"] }
-
