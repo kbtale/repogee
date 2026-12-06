@@ -71,7 +71,7 @@ export default function SetupView(props: SetupViewProps) {
     let needsApp = 0
     let rankedDevs = 0
     for (const r of props.repos) {
-      if (r.onboarded) {
+      if (r.onboarded && r.installed) {
         connected += 1
         rankedDevs += r.contributors_count || 0
       } else if (r.installed) {
@@ -102,9 +102,10 @@ export default function SetupView(props: SetupViewProps) {
     const q = searchQuery().toLowerCase().trim()
     const filter = statusFilter()
     const list = props.repos.filter((repo) => {
-      if (filter === 'connected' && !repo.onboarded) return false
+      const isLive = repo.onboarded && repo.installed
+      if (filter === 'connected' && !isLive) return false
       if (filter === 'ready' && (repo.onboarded || !repo.installed)) return false
-      if (filter === 'needs_app' && (repo.onboarded || repo.installed)) return false
+      if (filter === 'needs_app' && repo.installed) return false
       if (!q) return true
       return (
         repo.full_name.toLowerCase().includes(q) ||
@@ -114,8 +115,11 @@ export default function SetupView(props: SetupViewProps) {
 
     return [...list].sort((a, b) => {
       if (sortOrder() === 'connected') {
-        if (a.onboarded !== b.onboarded) return a.onboarded ? -1 : 1
+        const aLive = a.onboarded && a.installed
+        const bLive = b.onboarded && b.installed
+        if (aLive !== bLive) return aLive ? -1 : 1
         if (a.installed !== b.installed) return a.installed ? -1 : 1
+        if (a.onboarded !== b.onboarded) return a.onboarded ? -1 : 1
         return a.full_name.localeCompare(b.full_name)
       }
       if (sortOrder() === 'contributors') {
@@ -450,6 +454,8 @@ export default function SetupView(props: SetupViewProps) {
             {(repo) => {
               const ownerName = () => repo.full_name.split('/')[0] || ''
               const isConfirming = () => confirmDisconnect() === repo.full_name
+              const isLive = () => repo.onboarded && repo.installed
+              const isPaused = () => repo.onboarded && !repo.installed
 
               return (
                 <div class="bg-theme-card border border-theme-border rounded-2xl p-6 flex flex-col justify-between gap-5 hover:border-theme-accent/80 transition-[border-color,transform] duration-150">
@@ -470,20 +476,30 @@ export default function SetupView(props: SetupViewProps) {
                       <div class="flex items-center gap-1.5 shrink-0">
                         <span
                           class={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg font-mono-code text-[10px] font-bold uppercase tracking-wider border ${
-                            repo.onboarded
+                            isLive()
                               ? 'bg-[var(--theme-accent-soft)] border-[var(--theme-accent-border)] text-theme-accent'
-                              : repo.installed
+                              : isPaused()
                                 ? 'bg-theme-bg border-theme-border text-theme-secondary'
-                                : 'bg-theme-bg border-theme-borderSub text-theme-glaucous'
+                                : repo.installed
+                                  ? 'bg-theme-bg border-theme-border text-theme-secondary'
+                                  : 'bg-theme-bg border-theme-borderSub text-theme-glaucous'
                           }`}
                         >
-                          <Show when={repo.onboarded}>
+                          <Show when={isLive()}>
                             <span class="w-1.5 h-1.5 rounded-full bg-theme-accent" />
                           </Show>
-                          <span>{repo.onboarded ? 'Live' : repo.installed ? 'Ready' : 'Needs App'}</span>
+                          <span>
+                            {isLive()
+                              ? 'Live'
+                              : isPaused()
+                                ? 'Paused'
+                                : repo.installed
+                                  ? 'Ready'
+                                  : 'Needs App'}
+                          </span>
                         </span>
 
-                        <Show when={repo.onboarded}>
+                        <Show when={isLive()}>
                           <Menu
                             onAction={(value) => {
                               if (value === 'sync') handleOnboard(repo.full_name)
@@ -560,12 +576,12 @@ export default function SetupView(props: SetupViewProps) {
                         type="button"
                         disabled={loadingRepo() !== null}
                         onClick={() =>
-                          repo.onboarded
+                          isLive()
                             ? props.onViewLeaderboard(repo.full_name)
                             : handleOnboard(repo.full_name)
                         }
                         class={`flex-1 py-3 px-4 rounded-xl font-montserrat font-bold text-xs tracking-wider uppercase transition-[background-color,color,border-color,transform] duration-150 active:scale-[0.98] disabled:opacity-50 cursor-pointer ${
-                          repo.onboarded
+                          isLive()
                             ? 'bg-theme-accent text-[var(--theme-accent-ink)] hover:bg-theme-primary hover:text-theme-bg'
                             : 'border border-theme-accent text-theme-accent hover:bg-theme-accent hover:text-[var(--theme-accent-ink)]'
                         }`}
@@ -574,14 +590,26 @@ export default function SetupView(props: SetupViewProps) {
                           ? 'Connecting...'
                           : loadingRepo() === `off_${repo.full_name}`
                             ? 'Disconnecting...'
-                            : repo.onboarded
+                            : isLive()
                               ? 'Open Leaderboard'
-                              : repo.installed
-                                ? 'Connect Repo'
-                                : 'Install GitHub App'}
+                              : isPaused()
+                                ? 'Reinstall App'
+                                : repo.installed
+                                  ? 'Connect Repo'
+                                  : 'Install GitHub App'}
                       </button>
 
-                      <Show when={repo.onboarded}>
+                      <Show when={isPaused()}>
+                        <button
+                          type="button"
+                          onClick={() => props.onExploreRepo(repo.full_name)}
+                          class="py-3 px-3.5 rounded-xl border border-theme-border bg-theme-bg hover:border-theme-accent text-theme-secondary hover:text-theme-primary font-montserrat font-bold text-[11px] uppercase tracking-wider transition-colors cursor-pointer shrink-0"
+                        >
+                          View
+                        </button>
+                      </Show>
+
+                      <Show when={isLive()}>
                         <button
                           type="button"
                           onClick={() => copyRepoBadge(repo.full_name)}
