@@ -9,6 +9,7 @@ import {
 import type { AuthUser, LeaderboardSourceMode, Repo, ThemeMode, ViewName } from './types'
 import { validateRepoSlug } from './utils/rpg'
 import { CloseIcon } from './components/BrandIcons'
+import { CommandPalette } from './components/CommandPalette'
 import { InstallAppDialog } from './components/InstallAppDialog'
 import LandingView from './views/LandingView'
 import LeaderboardView from './views/LeaderboardView'
@@ -24,6 +25,7 @@ export default function App() {
   const [theme, setTheme] = createSignal<ThemeMode>('dark')
   const [installModalUrl, setInstallModalUrl] = createSignal<string | null>(null)
   const [installModalRepo, setInstallModalRepo] = createSignal<string | null>(null)
+  const [paletteOpen, setPaletteOpen] = createSignal(false)
 
   const toaster = createToaster()
   const API_URL =
@@ -111,6 +113,13 @@ export default function App() {
         setActiveView(user() ? 'setup' : 'landing')
       }
     }
+    const handleGlobalKeyDown = (event: KeyboardEvent) => {
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
+        event.preventDefault()
+        setPaletteOpen((open) => !open)
+      }
+    }
+    window.addEventListener('keydown', handleGlobalKeyDown)
     window.addEventListener('popstate', handlePopState)
 
     const params = new URLSearchParams(window.location.search)
@@ -178,6 +187,7 @@ export default function App() {
 
     hydrateSession()
     return () => {
+      window.removeEventListener('keydown', handleGlobalKeyDown)
       window.removeEventListener('popstate', handlePopState)
       clearFocusListener()
       toaster.dismiss()
@@ -353,7 +363,9 @@ export default function App() {
                       user={u()}
                       repos={repos()}
                       theme={theme()}
+                      apiUrl={API_URL}
                       onToggleTheme={toggleTheme}
+                      onOpenPalette={() => setPaletteOpen(true)}
                       onOnboard={(name) => handleOnboard(name)}
                       onOffboard={handleOffboard}
                       onViewLeaderboard={openAuthenticatedRepo}
@@ -390,6 +402,22 @@ export default function App() {
           </div>
         </Match>
       </Switch>
+
+      <CommandPalette
+        open={paletteOpen()}
+        user={user()}
+        repos={repos()}
+        activeView={activeView()}
+        theme={theme()}
+        onClose={() => setPaletteOpen(false)}
+        onToggleTheme={toggleTheme}
+        onExploreRepo={openPublicRepo}
+        onOpenRepo={openAuthenticatedRepo}
+        onGoToSetup={() => navigateTo('setup', null)}
+        onGoToLanding={() => navigateTo('landing', null)}
+        onLogin={handleLogin}
+        onNotify={notify}
+      />
 
       <InstallAppDialog
         open={installModalUrl() !== null}
