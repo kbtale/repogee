@@ -202,7 +202,37 @@ fn parse_git_name_status(stdout: &str) -> Vec<types::ChangedFile> {
     changed
 }
 
+fn resolve_local_score_path(env_override: Option<String>, configured: &str) -> String {
+    env_override
+        .map(|v| v.trim().to_string())
+        .filter(|v| !v.is_empty() && !v.contains(".."))
+        .unwrap_or_else(|| configured.to_string())
+}
+
+fn write_github_action_output(key: &str, value: &str) {
+    if let Ok(output_path) = std::env::var("GITHUB_OUTPUT")
+        && !output_path.trim().is_empty()
+        && let Ok(mut file) = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(output_path)
+    {
+        use std::io::Write;
+        let _ = writeln!(file, "{}={}", key, value);
+    }
+}
+
 fn get_local_changed_files() -> Vec<types::ChangedFile> {
+    if let Ok(file_path) = std::env::var("REPOGEE_CHANGED_FILES_FILE")
+        && !file_path.trim().is_empty()
+        && let Ok(content) = std::fs::read_to_string(&file_path)
+    {
+        let parsed = parse_git_name_status(&content);
+        if !parsed.is_empty() {
+            return parsed;
+        }
+    }
+
     let output = std::process::Command::new("git")
         .args(["diff", "--name-status", "HEAD~1", "HEAD"])
         .output();
@@ -261,7 +291,9 @@ async fn run_local_cli() -> Result<(), anyhow::Error> {
         .map_err(|_| anyhow::anyhow!("GITHUB_EVENT_NAME environment variable not set"))?;
     let event_path = std::env::var("GITHUB_EVENT_PATH")
         .map_err(|_| anyhow::anyhow!("GITHUB_EVENT_PATH environment variable not set"))?;
-    let score_path = std::env::var("REPOGEE_SCORE_PATH").unwrap_or_else(|_| cfg.score_path.clone());
+    let score_path =
+        resolve_local_score_path(std::env::var("REPOGEE_SCORE_PATH").ok(), &cfg.score_path);
+    write_github_action_output("score_path", &score_path);
 
     info!("Event Name: {}", event_name);
     info!("Event Path: {}", event_path);
@@ -525,8 +557,14 @@ async fn run_local_cli() -> Result<(), anyhow::Error> {
     github::state::update_user_stats(&mut stats, &username, xp_to_add, dominant_class, now);
 
     let new_score_content = github::parser::generate_score_file(&stats);
-    std::fs::write(score_path, new_score_content)
-        .map_err(|e| anyhow::anyhow!("Failed to write to SCORE.md: {:?}", e))?;
+    if let Some(parent) = std::path::Path::new(&score_path).parent()
+        && !parent.as_os_str().is_empty()
+    {
+        std::fs::create_dir_all(parent)
+            .map_err(|e| anyhow::anyhow!("Failed to create score directory: {:?}", e))?;
+    }
+    std::fs::write(&score_path, new_score_content)
+        .map_err(|e| anyhow::anyhow!("Failed to write to {}: {:?}", score_path, e))?;
 
     info!(
         "Successfully updated SCORE.md locally for @{} (+{} XP)",
@@ -2436,5 +2474,25 @@ mod tests {
             installation: None,
         };
         assert_eq!(resolve_issue_actor(&issue_event), "assignee");
+    }
+
+    #[test]
+    fn resolves_local_score_path_honoring_config_when_env_is_empty() {
+        assert_eq!(
+            resolve_local_score_path(Some("".to_string()), "docs/LEADERBOARD.md"),
+            "docs/LEADERBOARD.md"
+        );
+        assert_eq!(
+            resolve_local_score_path(Some("   ".to_string()), "docs/LEADERBOARD.md"),
+            "docs/LEADERBOARD.md"
+        );
+        assert_eq!(
+            resolve_local_score_path(Some("../escape.md".to_string()), "docs/LEADERBOARD.md"),
+            "docs/LEADERBOARD.md"
+        );
+        assert_eq!(
+            resolve_local_score_path(Some("custom/SCORE.md".to_string()), "docs/LEADERBOARD.md"),
+            "custom/SCORE.md"
+        );
     }
 }

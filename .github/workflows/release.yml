@@ -50,3 +50,11 @@ jobs:
             dist/repogee-linux-x86_64.sha256 \
             --title "Repogee ${GITHUB_REF_NAME}" \
             --generate-notes
+
+      - name: Update major version tag
+        run: |
+          MAJOR_TAG="${GITHUB_REF_NAME%%.*}"
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git tag -f "${MAJOR_TAG}" "${GITHUB_SHA}"
+          git push origin "refs/tags/${MAJOR_TAG}" --force
