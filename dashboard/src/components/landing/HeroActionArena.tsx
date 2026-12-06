@@ -1,6 +1,6 @@
 import { createMemo, createSignal, For, onSettled, Show } from 'solid-js'
 import { formatXPNumber, getLevelProgress } from '../../utils/rpg'
-import { ShieldIcon } from '../BrandIcons'
+import { ClassSprite } from '../ClassSprite'
 
 interface WeaponClass {
   ext: string
@@ -138,9 +138,7 @@ export function HeroActionArena(props: HeroActionArenaProps) {
 
       <div class="flex items-center justify-between gap-3 pb-4 border-b border-theme-border">
         <div class="flex items-center gap-3 min-w-0">
-          <div class="w-12 h-12 rounded-2xl bg-[var(--theme-accent-soft)] border border-[var(--theme-accent-border)] flex items-center justify-center shrink-0">
-            <ShieldIcon class="w-8 h-8" />
-          </div>
+          <ClassSprite className={weapon().className} size={36} framed animated />
           <div class="min-w-0">
             <div class="flex items-center gap-2">
               <span class="font-montserrat font-extrabold text-base sm:text-lg text-theme-primary truncate">
@@ -266,8 +264,8 @@ export function HeroActionArena(props: HeroActionArenaProps) {
 
       <div class="mt-3.5 flex items-center justify-between gap-2 flex-wrap">
         <div class="inline-flex items-stretch rounded-md overflow-hidden border border-theme-border font-mono-code text-[10px] max-w-full">
-          <span class="px-2 py-1 bg-[#0E1322] text-[#F7F7FF] font-semibold flex items-center gap-1 shrink-0">
-            <ShieldIcon class="w-3 h-3 shrink-0" />
+          <span class="px-2 py-1 bg-[#0E1322] text-[#F7F7FF] font-semibold flex items-center gap-1.5 shrink-0">
+            <ClassSprite className={weapon().className} size={14} />
             <span>@you</span>
           </span>
           <span class="px-2 py-1 bg-[#FE5F55] text-[#070A13] font-extrabold shrink-0">

@@ -4,9 +4,11 @@ use crate::badge::{
     generate_profile_card_svg,
 };
 use crate::config;
+use crate::engine::classes::FuturisticClass;
 use crate::github;
 use crate::github::parser::UserStats;
 use crate::security::validate_repo_slug;
+use crate::sprite::generate_sprite_svg;
 use axum::{
     extract::{Path, State},
     http::header::{CACHE_CONTROL, CONTENT_SECURITY_POLICY, CONTENT_TYPE, X_CONTENT_TYPE_OPTIONS},
@@ -113,9 +115,13 @@ pub async fn repo_badge_handler(
         .iter()
         .find(|u| u.username.eq_ignore_ascii_case(normalized))
     {
-        Some(user) => {
-            generate_contributor_badge_svg(&user.username, user.level, &user.subclass, user.xp)
-        }
+        Some(user) => generate_contributor_badge_svg(
+            &user.username,
+            user.level,
+            user.class,
+            &user.subclass,
+            user.xp,
+        ),
         None => generate_badge_svg(0, "Not Ranked"),
     };
 
@@ -149,4 +155,18 @@ pub async fn repo_card_handler(
     };
 
     (svg_headers(), svg)
+}
+
+pub async fn class_sprite_handler(Path(slug): Path<String>) -> impl IntoResponse {
+    let class = FuturisticClass::from_slug(&slug).unwrap_or(FuturisticClass::BackendDeveloper);
+    let headers = [
+        (CONTENT_TYPE, "image/svg+xml"),
+        (CACHE_CONTROL, "public, max-age=86400"),
+        (X_CONTENT_TYPE_OPTIONS, "nosniff"),
+        (
+            CONTENT_SECURITY_POLICY,
+            "default-src 'none'; style-src 'unsafe-inline'",
+        ),
+    ];
+    (headers, generate_sprite_svg(class, 32))
 }

@@ -2,6 +2,7 @@ import { createMemo, For, Show } from 'solid-js'
 import type { ActivityEvent, Contributor } from '../../types'
 import { formatXPNumber, getLevelProgress } from '../../utils/rpg'
 import { SearchIcon } from '../BrandIcons'
+import { ClassSprite } from '../ClassSprite'
 import { ContributorAvatar } from '../ContributorAvatar'
 
 interface RankingsListProps {
@@ -127,6 +128,7 @@ export function RankingsList(props: RankingsListProps) {
                   </div>
 
                   <ContributorAvatar username={contributor.username} sizeClass="w-9 h-9" />
+                  <ClassSprite className={contributor.class} size={24} framed />
 
                   <div class="min-w-0 flex-1">
                     <div class="flex items-center gap-2">
