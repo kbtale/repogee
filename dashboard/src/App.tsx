@@ -28,12 +28,42 @@ export default function App() {
   const toaster = createToaster()
   const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:8080'
 
+  let pendingFocusCleanup: (() => void) | null = null
+
+  const clearFocusListener = () => {
+    if (pendingFocusCleanup) {
+      pendingFocusCleanup()
+      pendingFocusCleanup = null
+    }
+  }
+
   const notify = (message: string) => {
     toaster(message)
   }
 
-  const navigateTo = (next: ViewName) => {
+  const syncUrlRepo = (repoFullName: string | null) => {
+    try {
+      const url = new URL(window.location.href)
+      if (repoFullName) {
+        url.searchParams.set('repo', repoFullName)
+      } else {
+        url.searchParams.delete('repo')
+      }
+      if (url.toString() !== window.location.href) {
+        window.history.pushState({ repo: repoFullName }, '', url.toString())
+      }
+    } catch {
+      return
+    }
+  }
+
+  const navigateTo = (next: ViewName, repoForUrl?: string | null) => {
     setActiveView(next)
+    if (repoForUrl !== undefined) {
+      syncUrlRepo(repoForUrl)
+    } else if (next !== 'leaderboard') {
+      syncUrlRepo(null)
+    }
     window.scrollTo({ top: 0, behavior: 'instant' })
   }
 
@@ -54,12 +84,32 @@ export default function App() {
   const openPublicRepo = (repoFullName: string) => {
     setSelectedRepo(repoFullName)
     setLeaderboardMode('public')
-    navigateTo('leaderboard')
+    navigateTo('leaderboard', repoFullName)
+  }
+
+  const openAuthenticatedRepo = (repoFullName: string) => {
+    setSelectedRepo(repoFullName)
+    setLeaderboardMode('authenticated')
+    navigateTo('leaderboard', repoFullName)
   }
 
   onSettled(() => {
     const savedTheme = localStorage.getItem('theme') === 'light' ? 'light' : 'dark'
     applyTheme(savedTheme)
+
+    const handlePopState = () => {
+      const params = new URLSearchParams(window.location.search)
+      const slug = validateRepoSlug(params.get('repo') || '')
+      if (slug) {
+        setSelectedRepo(slug)
+        const owned = repos().some((r) => r.full_name.toLowerCase() === slug.toLowerCase() && r.onboarded)
+        setLeaderboardMode(owned ? 'authenticated' : 'public')
+        setActiveView('leaderboard')
+      } else {
+        setActiveView(user() ? 'setup' : 'landing')
+      }
+    }
+    window.addEventListener('popstate', handlePopState)
 
     const params = new URLSearchParams(window.location.search)
     const authError = params.get('error')
@@ -73,17 +123,21 @@ export default function App() {
     if (repoParam) {
       const slug = validateRepoSlug(repoParam)
       if (slug) {
-        openPublicRepo(slug)
-        return () => toaster.dismiss()
+        setSelectedRepo(slug)
+        setLeaderboardMode('public')
+        setActiveView('leaderboard')
       }
     }
 
     const hydrateSession = async () => {
-      setLoading(true)
+      const viewingPublicLink = Boolean(repoParam && validateRepoSlug(repoParam))
+      if (!viewingPublicLink) {
+        setLoading(true)
+      }
       try {
         const userRes = await fetch(`${API_URL}/api/me`, { credentials: 'include' })
         if (!userRes.ok) {
-          setActiveView('landing')
+          if (!viewingPublicLink) setActiveView('landing')
           return
         }
         const userData = await userRes.json()
@@ -95,24 +149,37 @@ export default function App() {
 
         const reposRes = await fetch(`${API_URL}/api/repos`, { credentials: 'include' })
         if (reposRes.ok) {
-          const reposData = await reposRes.json()
+          const reposData: Repo[] = await reposRes.json()
           setRepos(reposData)
-          const activeOnboarded = reposData.find((r: Repo) => r.onboarded)
-          if (activeOnboarded) {
-            setSelectedRepo(activeOnboarded.full_name)
+          if (viewingPublicLink) {
+            const target = validateRepoSlug(repoParam || '')
+            if (target && reposData.some((r) => r.full_name.toLowerCase() === target.toLowerCase() && r.onboarded)) {
+              setLeaderboardMode('authenticated')
+            }
+          } else {
+            const activeOnboarded = reposData.find((r) => r.onboarded)
+            if (activeOnboarded) {
+              setSelectedRepo(activeOnboarded.full_name)
+            }
           }
         }
-        setActiveView('setup')
+        if (!viewingPublicLink) {
+          setActiveView('setup')
+        }
       } catch {
         setUser(null)
-        setActiveView('landing')
+        if (!viewingPublicLink) setActiveView('landing')
       } finally {
         setLoading(false)
       }
     }
 
     hydrateSession()
-    return () => toaster.dismiss()
+    return () => {
+      window.removeEventListener('popstate', handlePopState)
+      clearFocusListener()
+      toaster.dismiss()
+    }
   })
 
   const handleLogin = () => {
@@ -157,7 +224,7 @@ export default function App() {
       notify(wasOnboarded ? 'SCORE.md synced!' : 'Repository connected!')
       await refreshRepos()
       if (!wasOnboarded) {
-        navigateTo('leaderboard')
+        navigateTo('leaderboard', repoFullName)
       }
     } else {
       const errText = await res.text()
@@ -204,6 +271,7 @@ export default function App() {
   }
 
   const handleLogout = async () => {
+    clearFocusListener()
     try {
       await fetch(`${API_URL}/api/logout`, {
         method: 'POST',
@@ -215,7 +283,7 @@ export default function App() {
       setUser(null)
       setRepos([])
       setSelectedRepo(null)
-      navigateTo('landing')
+      navigateTo('landing', null)
     }
   }
 
@@ -225,15 +293,29 @@ export default function App() {
     if (url) {
       window.open(url, '_blank', 'noopener,noreferrer')
     }
-    setInstallModalUrl(null)
+    clearFocusListener()
     if (repoName) {
       const onFocus = () => {
-        window.removeEventListener('focus', onFocus)
+        clearFocusListener()
+        setInstallModalUrl(null)
         handleOnboard(repoName, true)
       }
-      setTimeout(() => {
+      const timerId = window.setTimeout(() => {
         window.addEventListener('focus', onFocus)
       }, 800)
+      pendingFocusCleanup = () => {
+        window.clearTimeout(timerId)
+        window.removeEventListener('focus', onFocus)
+      }
+    }
+  }
+
+  const handleRetryInstallConnect = () => {
+    const repoName = installModalRepo()
+    clearFocusListener()
+    setInstallModalUrl(null)
+    if (repoName) {
+      handleOnboard(repoName, true)
     }
   }
 
@@ -256,6 +338,7 @@ export default function App() {
                 <LandingView
                   onLogin={handleLogin}
                   onExploreRepo={openPublicRepo}
+                  onNotify={notify}
                   theme={theme()}
                   onToggleTheme={toggleTheme}
                 />
@@ -271,11 +354,9 @@ export default function App() {
                       onToggleTheme={toggleTheme}
                       onOnboard={(name) => handleOnboard(name)}
                       onOffboard={handleOffboard}
-                      onViewLeaderboard={(repoFullName) => {
-                        setSelectedRepo(repoFullName)
-                        setLeaderboardMode('authenticated')
-                        navigateTo('leaderboard')
-                      }}
+                      onViewLeaderboard={openAuthenticatedRepo}
+                      onExploreRepo={openPublicRepo}
+                      onRefreshRepos={refreshRepos}
                       onNotify={notify}
                       onLogout={handleLogout}
                     />
@@ -293,7 +374,9 @@ export default function App() {
                       theme={theme()}
                       apiUrl={API_URL}
                       onToggleTheme={toggleTheme}
-                      onBack={() => navigateTo(user() ? 'setup' : 'landing')}
+                      onBack={() => navigateTo(user() ? 'setup' : 'landing', null)}
+                      onExploreRepo={openPublicRepo}
+                      onOnboardRepo={(name) => handleOnboard(name)}
                       onLogin={handleLogin}
                       onLogout={handleLogout}
                       onNotify={notify}
@@ -310,8 +393,12 @@ export default function App() {
         open={installModalUrl() !== null}
         repoName={installModalRepo()}
         installUrl={installModalUrl()}
-        onClose={() => setInstallModalUrl(null)}
+        onClose={() => {
+          clearFocusListener()
+          setInstallModalUrl(null)
+        }}
         onOpenSettings={handleOpenInstallSettings}
+        onRetryConnect={handleRetryInstallConnect}
       />
 
       <ToastRegion toaster={toaster}>
