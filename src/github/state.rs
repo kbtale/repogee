@@ -102,14 +102,6 @@ pub fn update_user_stats(
     final_result
 }
 
-pub async fn fetch_score_file(
-    client: &Octocrab,
-    owner: &str,
-    repo: &str,
-) -> Result<(String, Option<String>), anyhow::Error> {
-    fetch_score_file_at(client, owner, repo, "SCORE.md").await
-}
-
 pub async fn fetch_score_file_at(
     client: &Octocrab,
     owner: &str,

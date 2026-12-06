@@ -27,7 +27,7 @@ use tracing::{error, info, warn};
 use security::{
     OAUTH_STATE_COOKIE_NAME, OAUTH_STATE_TTL_SECS, OAuthStateStore, SESSION_COOKIE_NAME,
     SESSION_TTL_SECS, SessionStore, VerifiedWebhookPayload, WebhookDeliveryCache,
-    build_cookie_header, extract_cookie_value, is_bot_account, is_repogee_only_push,
+    build_cookie_header, extract_cookie_value, is_bot_account, is_repogee_only_push_for_path,
     issue_signed_oauth_state, open_session_token, seal_session_token, validate_repo_slug,
     verify_signed_oauth_state,
 };
@@ -410,7 +410,7 @@ async fn run_local_cli() -> Result<(), anyhow::Error> {
             let username = event.sender.login.clone();
             if cfg.should_ignore_actor(&username)
                 || is_bot_account(&username, &[])
-                || is_repogee_only_push(&event.commits)
+                || is_repogee_only_push_for_path(&event.commits, &score_path)
             {
                 info!(
                     "Ignoring bot or Repogee-only push from @{}, exiting",
@@ -1101,36 +1101,44 @@ async fn onboard_handler(
         )
     })?;
 
-    let content_path = "SCORE.md";
+    let cfg = config::fetch_repo_config(&octo, owner, repo).await;
+    let content_path = cfg.score_path.as_str();
     let (mut user_stats, existing_sha) =
-        match github::state::fetch_score_file(&octo, owner, repo).await {
+        match github::state::fetch_score_file_at(&octo, owner, repo, content_path).await {
             Ok((content, sha)) => {
                 let parsed = github::parser::parse_score_file(&content);
                 if parsed.is_empty() {
                     warn!(
-                        "Fetched SCORE.md was empty or failed to parse for {}/{}",
-                        owner, repo
+                        "Fetched {} was empty or failed to parse for {}/{}",
+                        content_path, owner, repo
                     );
                 }
                 (parsed, sha)
             }
             Err(e) => {
                 info!(
-                    "No existing SCORE.md found or failed to fetch for {}/{}: {}",
-                    owner, repo, e
+                    "No existing {} found or failed to fetch for {}/{}: {}",
+                    content_path, owner, repo, e
                 );
                 (Vec::new(), None)
             }
         };
 
-    let default_seed_profile = match octo.repos(owner, repo).get().await {
-        Ok(repo_meta) => repo_meta
-            .language
-            .and_then(|v| v.as_str().map(ToString::to_string))
-            .and_then(|lang| engine::classes::classify_primary_language(&lang)),
-        Err(_) => None,
-    }
-    .unwrap_or_else(|| {
+    let (default_seed_profile, repo_default_branch) = match octo.repos(owner, repo).get().await {
+        Ok(repo_meta) => {
+            let profile = repo_meta
+                .language
+                .and_then(|v| v.as_str().map(ToString::to_string))
+                .and_then(|lang| engine::classes::classify_primary_language(&lang));
+            let branch = repo_meta
+                .default_branch
+                .filter(|b| !b.trim().is_empty())
+                .unwrap_or_else(|| "main".to_string());
+            (profile, branch)
+        }
+        Err(_) => (None, "main".to_string()),
+    };
+    let default_seed_profile = default_seed_profile.unwrap_or_else(|| {
         (
             engine::classes::FuturisticClass::BackendDeveloper,
             "General Developer".to_string(),
@@ -1147,7 +1155,7 @@ async fn onboard_handler(
             );
             for contributor in contrib_page.items {
                 let username = contributor.author.login.clone();
-                if is_bot_account(&username, &[]) {
+                if cfg.should_ignore_actor(&username) || is_bot_account(&username, &[]) {
                     continue;
                 }
                 let api_contributions = contributor.contributions;
@@ -1233,7 +1241,10 @@ async fn onboard_handler(
     let selected_mode = payload.mode.as_deref().unwrap_or("app");
     if selected_mode == "action" {
         let workflow_path = ".github/workflows/repogee.yml";
-        let workflow_content = "name: Repogee Leaderboard\n\non:\n  pull_request:\n    types: [opened, closed]\n  issues:\n    types: [opened, closed]\n  issue_comment:\n    types: [created]\n  pull_request_review:\n    types: [submitted]\n  push:\n    branches: [main]\n\npermissions:\n  contents: write\n\njobs:\n  gamify:\n    runs-on: ubuntu-latest\n    steps:\n      - name: Checkout Code\n        uses: actions/checkout@v7\n        with:\n          fetch-depth: 0\n\n      - name: Run Repogee Leaderboard\n        uses: kbtale/repogee@v1\n";
+        let workflow_content = format!(
+            "name: Repogee Leaderboard\n\non:\n  pull_request:\n    types: [opened, closed]\n  issues:\n    types: [opened, closed]\n  issue_comment:\n    types: [created]\n  pull_request_review:\n    types: [submitted]\n  push:\n    branches: [{}]\n\npermissions:\n  contents: write\n\njobs:\n  gamify:\n    runs-on: ubuntu-latest\n    steps:\n      - name: Checkout Code\n        uses: actions/checkout@v7\n        with:\n          fetch-depth: 0\n\n      - name: Run Repogee Leaderboard\n        uses: kbtale/repogee@v1\n",
+            repo_default_branch
+        );
 
         let workflow_res = octo
             .repos(owner, repo)
@@ -1256,7 +1267,7 @@ async fn onboard_handler(
                             .update_file(
                                 workflow_path,
                                 "chore: update repogee workflow",
-                                workflow_content,
+                                workflow_content.as_str(),
                                 file_content.sha.clone(),
                             )
                             .send()
@@ -1276,7 +1287,7 @@ async fn onboard_handler(
                     .create_file(
                         workflow_path,
                         "chore: create repogee workflow",
-                        workflow_content,
+                        workflow_content.as_str(),
                     )
                     .send()
                     .await
@@ -1364,7 +1375,8 @@ async fn offboard_handler(
         }
     }
 
-    let content_path = "SCORE.md";
+    let cfg = config::fetch_repo_config(&octo, owner, repo).await;
+    let content_path = cfg.score_path.as_str();
     if let Ok(content_items) = octo
         .repos(owner, repo)
         .get_content()
@@ -1377,15 +1389,18 @@ async fn offboard_handler(
             .repos(owner, repo)
             .delete_file(
                 content_path,
-                "chore: remove repogee SCORE.md [skip ci]",
+                format!("chore: remove repogee {} [skip ci]", content_path),
                 file_content.sha.clone(),
             )
             .send()
             .await;
         if let Err(e) = delete_res {
-            warn!("Failed to delete SCORE.md in {}/{}: {}", owner, repo, e);
+            warn!(
+                "Failed to delete {} in {}/{}: {}",
+                content_path, owner, repo, e
+            );
         } else {
-            info!("Deleted SCORE.md in {}/{}", owner, repo);
+            info!("Deleted {} in {}/{}", content_path, owner, repo);
         }
     }
 
@@ -2017,11 +2032,8 @@ async fn process_push_event(
     let owner = &event.repository.owner.login;
     let repo = &event.repository.name;
 
-    if is_bot_account(username, &[]) || is_repogee_only_push(&event.commits) {
-        info!(
-            "Ignoring bot or Repogee-only push in {}/{} from @{}",
-            owner, repo, username
-        );
+    if is_bot_account(username, &[]) {
+        info!("Ignoring bot push in {}/{} from @{}", owner, repo, username);
         return Ok(());
     }
 
@@ -2044,7 +2056,10 @@ async fn process_push_event(
 
     let client = github::client::get_installation_client(&state.app_client, inst_id).await?;
     let cfg = config::fetch_repo_config(&client, owner, repo).await;
-    if !cfg.should_run_in_mode(config::TrackingMode::App) || cfg.should_ignore_actor(username) {
+    if !cfg.should_run_in_mode(config::TrackingMode::App)
+        || cfg.should_ignore_actor(username)
+        || is_repogee_only_push_for_path(&event.commits, &cfg.score_path)
+    {
         return Ok(());
     }
 
@@ -2369,6 +2384,7 @@ mod tests {
             name: "repogee".to_string(),
             owner: author.clone(),
             full_name: "author/repogee".to_string(),
+            default_branch: None,
         };
         let pr = types::PullRequest {
             number: 10,
