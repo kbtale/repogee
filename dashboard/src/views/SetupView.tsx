@@ -8,7 +8,14 @@ import {
 } from '@ui-sdk/solid/menu'
 import type { AuthUser, Repo, ThemeMode } from '../types'
 import { validateRepoSlug } from '../utils/rpg'
-import { CheckIcon, CopyIcon, DotsIcon, LogoutIcon, SearchIcon } from '../components/BrandIcons'
+import {
+  CheckIcon,
+  CopyIcon,
+  DotsIcon,
+  GitHubIcon,
+  LogoutIcon,
+  SearchIcon,
+} from '../components/BrandIcons'
 import { BrandMark, ThemeToggle } from '../components/UI'
 
 type StatusFilter = 'all' | 'connected' | 'ready' | 'needs_app'
@@ -20,6 +27,7 @@ interface SetupViewProps {
   apiUrl: string
   onToggleTheme: () => void
   onOpenPalette: () => void
+  onManageAppAccess: () => void
   onOnboard: (repoFullName: string) => Promise<void>
   onOffboard: (repoFullName: string) => Promise<void>
   onViewLeaderboard: (repoFullName: string) => void
@@ -79,7 +87,7 @@ export default function SetupView(props: SetupViewProps) {
     const [owner, repo] = repoFullName.split('/')
     if (!owner || !repo) return
     const badgeUrl = `${props.apiUrl}/api/badge/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/${encodeURIComponent(props.user.login)}`
-    const snippet = `[![Repogee Rank](${badgeUrl})](https://github.com/${repoFullName}/blob/main/SCORE.md)`
+    const snippet = `[![Repogee Rank](${badgeUrl})](https://github.com/${repoFullName}/blob/HEAD/SCORE.md)`
     try {
       await navigator.clipboard.writeText(snippet)
       setCopiedBadgeRepo(repoFullName)
@@ -381,7 +389,15 @@ export default function SetupView(props: SetupViewProps) {
               />
             </div>
 
-            <div class="flex items-center gap-2">
+            <div class="flex items-center gap-2 flex-wrap">
+              <button
+                type="button"
+                onClick={props.onManageAppAccess}
+                class="inline-flex items-center gap-1.5 px-3.5 py-2 text-[10px] text-theme-accent bg-[var(--theme-accent-soft)] border border-[var(--theme-accent-border)] rounded-xl hover:bg-theme-accent hover:text-[var(--theme-accent-ink)] transition-colors uppercase tracking-widest font-montserrat font-bold cursor-pointer"
+              >
+                <GitHubIcon class="w-3.5 h-3.5" />
+                <span>Add Repos</span>
+              </button>
               <button
                 type="button"
                 onClick={handleSortCycle}
@@ -405,13 +421,29 @@ export default function SetupView(props: SetupViewProps) {
           <For
             each={filteredRepos()}
             fallback={
-              <div class="col-span-full py-16 text-center border border-dashed border-theme-border rounded-3xl bg-theme-card px-4 flex flex-col items-center gap-3">
+              <div class="col-span-full py-16 text-center border border-dashed border-theme-border rounded-3xl bg-theme-card px-4 flex flex-col items-center gap-4">
                 <p class="text-theme-primary font-montserrat font-bold text-base m-0">
-                  No matching repositories found
+                  {props.repos.length === 0
+                    ? 'Grant Repogee access to your first repository'
+                    : 'No matching repositories found'}
                 </p>
                 <p class="text-theme-secondary font-hind text-sm m-0 max-w-md">
-                  Try clearing your filter, refreshing your GitHub repository list, or inspecting any public repo above.
+                  {props.repos.length === 0
+                    ? 'Install the Repogee GitHub App on any personal or organization repository, then switch back to this tab to seed SCORE.md in one click.'
+                    : 'Try clearing your filter, granting access to additional repositories on GitHub, or inspecting any public repo above.'}
                 </p>
+                <button
+                  type="button"
+                  onClick={props.onManageAppAccess}
+                  class="inline-flex items-center gap-2 px-5 py-3 rounded-xl bg-theme-accent text-[var(--theme-accent-ink)] hover:bg-theme-primary hover:text-theme-bg font-montserrat font-bold text-xs uppercase tracking-wider transition-colors cursor-pointer"
+                >
+                  <GitHubIcon class="w-4 h-4" />
+                  <span>
+                    {props.repos.length === 0
+                      ? 'Install Repogee GitHub App'
+                      : 'Manage GitHub App Access'}
+                  </span>
+                </button>
               </div>
             }
           >
