@@ -10,6 +10,7 @@ import type {
 import {
   extractScorePathFromConfig,
   formatXPNumber,
+  getRepoGuildStats,
   parseScoreMarkdown,
   rankContributors,
   validateRepoSlug,
@@ -377,10 +378,11 @@ export default function LeaderboardView(props: LeaderboardViewProps) {
   const guildSummary = createMemo(() => {
     const list = contributors()
     const totalXp = list.reduce((sum, item) => sum + item.xp, 0)
-    const guildLevel = Math.floor(0.25 * Math.sqrt(totalXp))
+    const stats = getRepoGuildStats(totalXp)
     return {
       totalXp,
-      guildLevel,
+      guildLevel: stats.level,
+      guildTier: stats.tier,
       podium: list.slice(0, 3),
     }
   })
@@ -710,7 +712,7 @@ export default function LeaderboardView(props: LeaderboardViewProps) {
                         <div class="flex flex-wrap items-center gap-2 font-mono-code text-[11px] text-theme-glaucous">
                           <span class="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-lg bg-[var(--theme-accent-soft)] border border-[var(--theme-accent-border)] text-theme-accent font-bold">
                             <span class="w-1.5 h-1.5 rounded-full bg-theme-accent" />
-                            GUILD LVL {guildSummary().guildLevel}
+                            GUILD LVL {guildSummary().guildLevel} · {guildSummary().guildTier}
                           </span>
                           <span>{contributors().length} ranked contributors</span>
                           <Show when={repoMeta().language}>
