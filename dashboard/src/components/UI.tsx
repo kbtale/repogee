@@ -20,8 +20,10 @@ export function Button(props: ButtonProps) {
     'py-3 px-6 rounded-full font-montserrat font-bold text-xs tracking-widest uppercase transition-[background-color,color,border-color,transform] duration-150 cursor-pointer active:scale-[0.98] disabled:opacity-50 disabled:cursor-not-allowed inline-flex items-center justify-center gap-2.5 no-underline'
 
   const styles = {
-    primary: 'bg-theme-accent text-[#070A13] hover:bg-theme-primary hover:text-theme-bg',
-    secondary: 'bg-theme-primary text-theme-bg hover:bg-theme-accent hover:text-[#070A13]',
+    primary:
+      'bg-theme-accent text-[var(--theme-accent-ink)] hover:bg-theme-primary hover:text-theme-bg',
+    secondary:
+      'bg-theme-primary text-theme-bg hover:bg-theme-accent hover:text-[var(--theme-accent-ink)]',
     outline:
       'bg-transparent border border-theme-border text-theme-primary hover:bg-theme-primary hover:text-theme-bg',
   }
