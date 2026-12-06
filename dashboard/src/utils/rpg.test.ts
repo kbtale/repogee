@@ -6,6 +6,7 @@ import {
   buildCardMarkdown,
   calculateLevel,
   deriveFeats,
+  extractScorePathFromConfig,
   formatXPNumber,
   getClassComposition,
   getLevelProgress,
@@ -110,39 +111,71 @@ describe('rpg utilities', () => {
   it('validates and normalizes public repository slugs safely', () => {
     expect(validateRepoSlug('kbtale/repogee')).toBe('kbtale/repogee')
     expect(validateRepoSlug('https://github.com/kbtale/repogee.git')).toBe('kbtale/repogee')
+    expect(validateRepoSlug('github.com/torvalds/linux')).toBe('torvalds/linux')
+    expect(validateRepoSlug('https://www.github.com/torvalds/linux/blob/master/SCORE.md')).toBe(
+      'torvalds/linux',
+    )
+    expect(validateRepoSlug('https://github.com/kbtale/repogee?tab=readme-ov-file#top')).toBe(
+      'kbtale/repogee',
+    )
     expect(validateRepoSlug('  /kbtale/repogee/  ')).toBe('kbtale/repogee')
     expect(validateRepoSlug('../escape/repo')).toBeNull()
     expect(validateRepoSlug('only-owner')).toBeNull()
     expect(validateRepoSlug('owner/bad repo')).toBeNull()
   })
 
-  it('parses SCORE.md tables including Prettier alignment separator rows', () => {
+  it('parses SCORE.md tables including Prettier separators, commas, markdown links, and rank columns', () => {
     const md = `# Repogee Leaderboard
 
-| Username | Class | Level | XP | Last Active |
-| :--- | :---: | ---: | ---: | :--- |
-| @alice | Systems Engineer: Rust Vanguard | 6 | 600 | 2026-06-03T23:53:22Z |
-| @bob | Frontend Artisan: TypeScript Sculptor | 5 | 400 | N/A |
+| Rank | Username | Class | Level | XP | Last Active |
+| :---: | :--- | :---: | ---: | ---: | :--- |
+| 1 | [@torvalds](https://github.com/torvalds) | Systems Engineer: C Vanguard | LVL 12 | 2,304 XP | 2026-06-03T23:53:22Z |
+| 2 | **@bob** | Frontend Artisan: TypeScript Sculptor | 5 | 400 | N/A |
 `
     const parsed = parseScoreMarkdown(md)
     expect(parsed).toHaveLength(2)
-    expect(parsed[0].username).toBe('alice')
+    expect(parsed[0].username).toBe('torvalds')
     expect(parsed[0].class).toBe('Systems Engineer')
-    expect(parsed[0].subclass).toBe('Rust Vanguard')
+    expect(parsed[0].subclass).toBe('C Vanguard')
+    expect(parsed[0].level).toBe(12)
+    expect(parsed[0].xp).toBe(2304)
     expect(parsed[1].username).toBe('bob')
     expect(parsed[1].last_active).toBeNull()
   })
 
-  it('builds copyable badge, profile card, and pinned action workflow snippets', () => {
-    const badge = buildBadgeMarkdown('https://repogee.com', 'kbtale/repogee', 'alice')
-    expect(badge).toContain('https://repogee.com/api/badge/kbtale/repogee/alice')
+  it('extracts custom score_path safely from .repogee.yml', () => {
+    expect(extractScorePathFromConfig('mode: app\nscore_path: docs/SCORE.md\n')).toBe(
+      'docs/SCORE.md',
+    )
+    expect(extractScorePathFromConfig('score_path: "stats/LEADERBOARD.md"')).toBe(
+      'stats/LEADERBOARD.md',
+    )
+    expect(extractScorePathFromConfig('score_path: ../escape.md')).toBe('SCORE.md')
+    expect(extractScorePathFromConfig('mode: app')).toBe('SCORE.md')
+  })
+
+  it('builds branch-safe badge, profile card, and multi-branch action workflow snippets', () => {
+    const badge = buildBadgeMarkdown('https://repogee.com', 'torvalds/linux', 'torvalds')
+    expect(badge).toContain('https://repogee.com/api/badge/torvalds/linux/torvalds')
+    expect(badge).toContain('/blob/HEAD/SCORE.md')
+
+    const customBadge = buildBadgeMarkdown(
+      'https://repogee.com',
+      'torvalds/linux',
+      'torvalds',
+      'master',
+      'docs/SCORE.md',
+    )
+    expect(customBadge).toContain('/blob/master/docs/SCORE.md')
 
     const card = buildCardMarkdown('https://repogee.com', 'kbtale/repogee', '@alice')
     expect(card).toContain('https://repogee.com/api/card/kbtale/repogee/alice')
+    expect(card).toContain('/blob/HEAD/SCORE.md')
 
     const yaml = buildActionWorkflowYaml()
     expect(yaml).toContain('actions/checkout@v7')
     expect(yaml).toContain('kbtale/repogee@v1')
+    expect(yaml).toContain('branches: [main, master]')
   })
 
   it('ranks contributors and derives RPG feats cleanly', () => {

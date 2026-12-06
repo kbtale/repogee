@@ -84,13 +84,17 @@ export function formatXPNumber(xp: number): string {
 }
 
 export function validateRepoSlug(input: string): string | null {
-  const trimmed = input
-    .trim()
-    .replace(/^https?:\/\/github\.com\//i, '')
+  const raw = input.trim()
+  if (!raw) return null
+  const isGitHubUrl = /^(?:https?:\/\/)?(?:www\.)?github\.com\//i.test(raw)
+  const cleaned = raw
+    .replace(/^(?:https?:\/\/)?(?:www\.)?github\.com\//i, '')
+    .split(/[?#]/)[0]
     .replace(/\.git$/i, '')
     .replace(/^\/+|\/+$/g, '')
-  const parts = trimmed.split('/')
-  if (parts.length !== 2) return null
+  const parts = cleaned.split('/')
+  if (!isGitHubUrl && parts.length !== 2) return null
+  if (parts.length < 2) return null
   const [owner, repo] = parts
   const valid = /^[A-Za-z0-9._-]+$/
   if (!owner || !repo || owner === '.' || owner === '..' || repo === '.' || repo === '..') {
@@ -98,6 +102,24 @@ export function validateRepoSlug(input: string): string | null {
   }
   if (!valid.test(owner) || !valid.test(repo)) return null
   return `${owner}/${repo}`
+}
+
+export function extractScorePathFromConfig(yamlContent: string): string {
+  for (const rawLine of yamlContent.split(/\r?\n/)) {
+    const line = rawLine.trim()
+    if (!line || line.startsWith('#')) continue
+    const match = line.match(/^score_path\s*:\s*(.+)$/)
+    if (!match) continue
+    let value = match[1].trim()
+    const hashIdx = value.indexOf(' #')
+    if (hashIdx !== -1) value = value.slice(0, hashIdx).trim()
+    value = value.replace(/^['"]|['"]$/g, '').trim()
+    if (!value || value.startsWith('/') || value.includes('\\')) return 'SCORE.md'
+    const segments = value.split('/')
+    if (segments.some((seg) => !seg || seg === '.' || seg === '..')) return 'SCORE.md'
+    return value
+  }
+  return 'SCORE.md'
 }
 
 export function getClassComposition(contributors: Contributor[]): ClassComposition {
@@ -270,41 +292,91 @@ export function buildCardUrl(apiUrl: string, repoFullName: string, username: str
   return `${base}/api/badge/${cleanUser}`
 }
 
-export function buildBadgeMarkdown(apiUrl: string, repoFullName: string, username: string): string {
+export function buildBadgeMarkdown(
+  apiUrl: string,
+  repoFullName: string,
+  username: string,
+  defaultBranch = 'HEAD',
+  scorePath = 'SCORE.md',
+): string {
   const cleanUser = username.replace(/^@/, '')
   const url = buildBadgeUrl(apiUrl, repoFullName, cleanUser)
-  return `[![Repogee ${cleanUser}](${url})](https://github.com/${repoFullName}/blob/main/SCORE.md)`
+  return `[![Repogee ${cleanUser}](${url})](https://github.com/${repoFullName}/blob/${encodeURIComponent(defaultBranch)}/${scorePath})`
 }
 
-export function buildCardMarkdown(apiUrl: string, repoFullName: string, username: string): string {
+export function buildCardMarkdown(
+  apiUrl: string,
+  repoFullName: string,
+  username: string,
+  defaultBranch = 'HEAD',
+  scorePath = 'SCORE.md',
+): string {
   const cleanUser = username.replace(/^@/, '')
   const url = buildCardUrl(apiUrl, repoFullName, cleanUser)
-  return `[![Repogee Profile Card](${url})](https://github.com/${repoFullName}/blob/main/SCORE.md)`
+  return `[![Repogee Profile Card](${url})](https://github.com/${repoFullName}/blob/${encodeURIComponent(defaultBranch)}/${scorePath})`
+}
+
+function cleanMarkdownCell(raw: string): string {
+  const linked = raw.replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
+  return linked.replace(/[*_`~]/g, '').trim()
+}
+
+function parseNumericCell(raw: string): number {
+  const digits = raw.replace(/[^0-9]/g, '')
+  return digits ? Number.parseInt(digits, 10) : 0
 }
 
 export function parseScoreMarkdown(content: string): Contributor[] {
   const contributors: Contributor[] = []
+  let userIdx = 0
+  let classIdx = 1
+  let levelIdx = 2
+  let xpIdx = 3
+  let activeIdx = 4
+
   for (const line of content.split(/\r?\n/)) {
     const trimmed = line.trim()
     if (!trimmed.startsWith('|') || !trimmed.endsWith('|')) continue
-    const parts = trimmed.split('|').map((cell) => cell.trim())
-    if (parts.length < 6) continue
+    const cells = trimmed
+      .slice(1, -1)
+      .split('|')
+      .map((cell) => cell.trim())
+    if (cells.length < 4) continue
 
-    const rawUser = parts[1]
-    const rawClass = parts[2]
-    const rawLevel = parts[3]
-    const rawXp = parts[4]
-    const rawActive = parts[5] || 'N/A'
-
-    if (
-      !rawUser ||
-      rawUser.toLowerCase() === 'username' ||
-      /^[-:]+$/.test(rawUser)
-    ) {
+    if (cells.every((cell) => /^[-:\s]+$/.test(cell))) {
       continue
     }
 
-    const username = rawUser.replace(/^@/, '')
+    const lowerCells = cells.map((cell) => cleanMarkdownCell(cell).toLowerCase())
+    const detectedUser = lowerCells.findIndex(
+      (c) => c === 'username' || c === 'user' || c === 'contributor' || c === 'developer',
+    )
+    if (detectedUser !== -1) {
+      userIdx = detectedUser
+      const detectedClass = lowerCells.findIndex((c) => c.includes('class') || c.includes('role'))
+      const detectedLevel = lowerCells.findIndex((c) => c.includes('level') || c === 'lvl')
+      const detectedXp = lowerCells.findIndex((c) => c === 'xp' || c.includes('experience'))
+      const detectedActive = lowerCells.findIndex((c) => c.includes('active') || c.includes('date'))
+      if (detectedClass !== -1) classIdx = detectedClass
+      if (detectedLevel !== -1) levelIdx = detectedLevel
+      if (detectedXp !== -1) xpIdx = detectedXp
+      if (detectedActive !== -1) activeIdx = detectedActive
+      continue
+    }
+
+    const rawUser = cleanMarkdownCell(cells[userIdx] || '')
+    const rawClass = cleanMarkdownCell(cells[classIdx] || '')
+    const rawLevel = cleanMarkdownCell(cells[levelIdx] || '')
+    const rawXp = cleanMarkdownCell(cells[xpIdx] || '')
+    const rawActive = cleanMarkdownCell(cells[activeIdx] || 'N/A')
+
+    if (!rawUser || /^[-:]+$/.test(rawUser)) {
+      continue
+    }
+
+    const username = rawUser.replace(/^@/, '').trim()
+    if (!username) continue
+
     let className = 'Backend Developer'
     let subclass = 'General Developer'
 
@@ -317,8 +389,9 @@ export function parseScoreMarkdown(content: string): Contributor[] {
       subclass = rawClass
     }
 
-    const xp = Number.parseInt(rawXp, 10) || 0
-    const level = Number.parseInt(rawLevel, 10) || calculateLevel(xp)
+    const xp = parseNumericCell(rawXp)
+    const parsedLevel = parseNumericCell(rawLevel)
+    const level = parsedLevel > 0 ? parsedLevel : calculateLevel(xp)
     const last_active = rawActive === 'N/A' || !rawActive ? null : rawActive
 
     contributors.push({
@@ -333,7 +406,8 @@ export function parseScoreMarkdown(content: string): Contributor[] {
   return rankContributors(contributors)
 }
 
-export function buildActionWorkflowYaml(): string {
+export function buildActionWorkflowYaml(defaultBranch?: string): string {
+  const branchesLine = defaultBranch ? `[${defaultBranch}]` : '[main, master]'
   return `name: Repogee Leaderboard
 
 on:
@@ -346,7 +420,7 @@ on:
   pull_request_review:
     types: [submitted]
   push:
-    branches: [main]
+    branches: ${branchesLine}
 
 permissions:
   contents: write
