@@ -1,5 +1,7 @@
 use crate::engine::calculator::{StreakTier, calculate_streak_tier};
+use crate::engine::classes::FuturisticClass;
 use crate::github::parser::UserStats;
+use crate::sprite::{render_sprite_rects, sprite_accent_color};
 
 pub fn escape_xml(input: &str) -> String {
     let mut escaped = String::with_capacity(input.len());
@@ -100,6 +102,7 @@ pub fn generate_badge_svg(level: u32, class_name: &str) -> String {
 pub fn generate_contributor_badge_svg(
     username: &str,
     level: u32,
+    class: FuturisticClass,
     subclass: &str,
     xp: u32,
 ) -> String {
@@ -107,7 +110,7 @@ pub fn generate_contributor_badge_svg(
     let lvl_text = format!("LVL {}", level);
     let detail_text = format!("{} · {} XP", subclass, format_xp_commas(xp));
 
-    let user_w = calculate_text_width(&clean_user) + 28;
+    let user_w = calculate_text_width(&clean_user) + 32;
     let lvl_w = calculate_text_width(&lvl_text) + 16;
     let detail_w = calculate_text_width(&detail_text) + 18;
     let total_w = user_w + lvl_w + detail_w;
@@ -115,6 +118,7 @@ pub fn generate_contributor_badge_svg(
     let user_esc = escape_xml(&clean_user);
     let lvl_esc = escape_xml(&lvl_text);
     let detail_esc = escape_xml(&detail_text);
+    let sprite_rects = render_sprite_rects(class);
 
     format!(
         r##"<svg xmlns="http://www.w3.org/2000/svg" width="{total_w}" height="26" role="img" aria-label="{user_esc} {lvl_esc} {detail_esc}">
@@ -127,11 +131,9 @@ pub fn generate_contributor_badge_svg(
     <rect x="{detail_x}" width="{detail_w}" height="26" fill="#161F2C"/>
   </g>
   <rect x="0.5" y="0.5" width="{border_w}" height="25" rx="5.5" fill="none" stroke="#2A3644"/>
-  <path d="M13 6.5L8 8.4v4.3c0 3.3 2.1 6.1 5 6.8 2.9-0.7 5-3.5 5-6.8V8.4L13 6.5z" fill="#FE5F55"/>
-  <circle cx="13" cy="11.2" r="1.4" fill="#FFF4F3"/>
-  <path d="M13 12.6v3.4" stroke="#FFF4F3" stroke-width="1.3" stroke-linecap="round"/>
+  <g transform="translate(6 5)" shape-rendering="crispEdges">{sprite_rects}</g>
   <g font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="11">
-    <text x="24" y="17" fill="#F7F7FF" font-weight="600">{user_esc}</text>
+    <text x="27" y="17" fill="#F7F7FF" font-weight="600">{user_esc}</text>
     <text x="{lvl_center}" y="17" text-anchor="middle" fill="#070A13" font-weight="800">{lvl_esc}</text>
     <text x="{detail_center}" y="17" text-anchor="middle" fill="#BDD5EA" font-weight="500">{detail_esc}</text>
   </g>
@@ -147,6 +149,7 @@ pub fn generate_contributor_badge_svg(
         user_esc = user_esc,
         lvl_esc = lvl_esc,
         detail_esc = detail_esc,
+        sprite_rects = sprite_rects,
     )
 }
 
@@ -174,6 +177,9 @@ pub fn generate_profile_card_svg(repo_full_name: &str, stats: &UserStats, rank: 
         stats.level + 1
     ));
 
+    let sprite_rects = render_sprite_rects(stats.class);
+    let accent_color = sprite_accent_color(stats.class);
+
     format!(
         r##"<svg xmlns="http://www.w3.org/2000/svg" width="440" height="154" viewBox="0 0 440 154" role="img" aria-label="Repogee card for {user_esc} on {repo_esc}">
   <defs>
@@ -182,26 +188,22 @@ pub fn generate_profile_card_svg(repo_full_name: &str, stats: &UserStats, rank: 
       <stop offset="100%" stop-color="#070A13"/>
     </linearGradient>
     <radialGradient id="glow" cx="85%" cy="15%" r="55%">
-      <stop offset="0%" stop-color="#FE5F55" stop-opacity="0.2"/>
-      <stop offset="100%" stop-color="#FE5F55" stop-opacity="0"/>
+      <stop offset="0%" stop-color="{accent_color}" stop-opacity="0.22"/>
+      <stop offset="100%" stop-color="{accent_color}" stop-opacity="0"/>
     </radialGradient>
   </defs>
   <rect width="440" height="154" rx="16" fill="url(#bg)"/>
   <rect width="440" height="154" rx="16" fill="url(#glow)"/>
   <rect x="0.75" y="0.75" width="438.5" height="152.5" rx="15.25" fill="none" stroke="#2A3644" stroke-width="1.5"/>
 
-  <g transform="translate(22 22)">
-    <rect width="42" height="42" rx="11" fill="#FE5F55" fill-opacity="0.14" stroke="#FE5F55" stroke-opacity="0.35"/>
-    <path d="M21 9.5L11.5 13v8c0 6.1 4.1 11.4 9.5 12.8 5.4-1.4 9.5-6.7 9.5-12.8v-8L21 9.5z" fill="#FE5F55"/>
-    <circle cx="21" cy="17.2" r="2.2" fill="#FFF4F3"/>
-    <circle cx="16.2" cy="19.4" r="1.7" fill="#FFF4F3"/>
-    <circle cx="25.8" cy="19.4" r="1.7" fill="#FFF4F3"/>
-    <path d="M21 19.4v7.4M16.2 21.1c0 2.4 2.4 3.4 4.8 3.6M25.8 21.1c0 2.4-2.4 3.4-4.8 3.6" stroke="#FFF4F3" stroke-width="1.8" stroke-linecap="round" fill="none"/>
+  <g transform="translate(20 18)">
+    <rect width="50" height="50" rx="12" fill="#0D1117" stroke="{accent_color}" stroke-opacity="0.55" stroke-width="1.25"/>
+    <g transform="translate(9 9) scale(2)" shape-rendering="crispEdges">{sprite_rects}</g>
   </g>
 
   <g font-family="system-ui,-apple-system,Segoe UI,sans-serif">
-    <text x="76" y="40" fill="#F7F7FF" font-size="17" font-weight="800">{user_esc}</text>
-    <text x="76" y="59" fill="#BDD5EA" font-size="12" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace">{class_esc}</text>
+    <text x="82" y="40" fill="#F7F7FF" font-size="17" font-weight="800">{user_esc}</text>
+    <text x="82" y="59" fill="#BDD5EA" font-size="12" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace">{class_esc}</text>
   </g>
 
   <g text-anchor="end" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace">
@@ -232,6 +234,8 @@ pub fn generate_profile_card_svg(repo_full_name: &str, stats: &UserStats, rank: 
         bar_fill_w = bar_fill_w,
         streak_esc = streak_esc,
         next_esc = next_esc,
+        sprite_rects = sprite_rects,
+        accent_color = accent_color,
     )
 }
 
@@ -294,10 +298,17 @@ mod tests {
 
     #[test]
     fn contributor_badge_renders_formatted_xp_and_escapes_inputs() {
-        let svg = generate_contributor_badge_svg("alice<script>", 14, "Rust & Vanguard", 3640);
+        let svg = generate_contributor_badge_svg(
+            "alice<script>",
+            14,
+            FuturisticClass::SystemsEngineer,
+            "Rust & Vanguard",
+            3640,
+        );
         assert!(!svg.contains("<script>"));
         assert!(svg.contains("LVL 14"));
         assert!(svg.contains("Rust &amp; Vanguard · 3,640 XP"));
+        assert!(svg.contains(r#"shape-rendering="crispEdges""#));
     }
 
     #[test]
@@ -316,5 +327,6 @@ mod tests {
         assert!(svg.contains("2,500 XP · #1"));
         assert!(svg.contains("Daily Streak (+15% XP)"));
         assert!(svg.contains("torvalds/linux"));
+        assert!(svg.contains(r#"shape-rendering="crispEdges""#));
     }
 }

@@ -1,5 +1,5 @@
 import { createSignal, For } from 'solid-js'
-import { ShieldIcon } from '../BrandIcons'
+import { ClassSprite } from '../ClassSprite'
 
 interface RpgClassItem {
   className: string
@@ -200,6 +200,7 @@ export function ClassMarqueeStage() {
             : 'border-theme-border bg-theme-card hover:border-theme-glaucous'
         }`}
       >
+        <ClassSprite className={item.className} size={22} framed />
         <span class="font-mono-code text-[11px] font-bold px-2 py-0.5 rounded-md bg-theme-bg text-theme-accent border border-theme-borderSub">
           {item.ext[0]}
         </span>
@@ -238,37 +239,40 @@ export function ClassMarqueeStage() {
 
       <div class="max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 mt-10 flex flex-col gap-6">
         <div class="rounded-3xl border border-theme-border bg-theme-card p-6 sm:p-8 flex flex-col lg:flex-row lg:items-center justify-between gap-6">
-          <div class="flex flex-col gap-2.5 min-w-0 max-w-2xl">
-            <div class="flex flex-wrap items-center gap-2">
-              <span class="font-mono-code text-xs font-bold uppercase tracking-wider text-theme-accent">
-                {selected().className}
-              </span>
-              <For each={selected().ext}>
-                {(ext) => (
-                  <span class="font-mono-code text-[11px] px-2 py-0.5 rounded bg-theme-bg border border-theme-border text-theme-secondary">
-                    {ext}
-                  </span>
-                )}
-              </For>
+          <div class="flex items-start gap-4 sm:gap-5 min-w-0 max-w-2xl">
+            <ClassSprite className={selected().className} size={52} framed animated class="mt-0.5" />
+            <div class="flex flex-col gap-2.5 min-w-0">
+              <div class="flex flex-wrap items-center gap-2">
+                <span class="font-mono-code text-xs font-bold uppercase tracking-wider text-theme-accent">
+                  {selected().className}
+                </span>
+                <For each={selected().ext}>
+                  {(ext) => (
+                    <span class="font-mono-code text-[11px] px-2 py-0.5 rounded bg-theme-bg border border-theme-border text-theme-secondary">
+                      {ext}
+                    </span>
+                  )}
+                </For>
+              </div>
+              <div class="font-montserrat font-extrabold text-2xl sm:text-3xl text-theme-primary">
+                {selected().subclass}
+              </div>
+              <p class="font-hind text-sm sm:text-base text-theme-secondary m-0 leading-relaxed">
+                {selected().summary}
+              </p>
             </div>
-            <div class="font-montserrat font-extrabold text-2xl sm:text-3xl text-theme-primary">
-              {selected().subclass}
-            </div>
-            <p class="font-hind text-sm sm:text-base text-theme-secondary m-0 leading-relaxed">
-              {selected().summary}
-            </p>
           </div>
 
           <div class="flex flex-col sm:flex-row items-start sm:items-center gap-4 shrink-0">
-            <div class="inline-flex items-stretch rounded-lg overflow-hidden border border-theme-border font-mono-code text-xs shadow-md">
-              <span class="px-3 py-2 bg-[#0E1322] text-[#F7F7FF] font-semibold flex items-center gap-1.5">
-                <ShieldIcon class="w-4 h-4 shrink-0" />
+            <div class="inline-flex items-stretch rounded-lg overflow-hidden border border-theme-border font-mono-code text-xs shadow-md max-w-full">
+              <span class="px-3 py-2 bg-[#0E1322] text-[#F7F7FF] font-semibold flex items-center gap-1.5 whitespace-nowrap shrink-0">
+                <ClassSprite className={selected().className} size={16} />
                 <span>@contributor</span>
               </span>
-              <span class="px-3 py-2 bg-[#FE5F55] text-[#070A13] font-extrabold">
+              <span class="px-3 py-2 bg-[#FE5F55] text-[#070A13] font-extrabold whitespace-nowrap shrink-0">
                 LVL 14
               </span>
-              <span class="px-3 py-2 bg-[#161F2C] text-[#BDD5EA]">
+              <span class="px-3 py-2 bg-[#161F2C] text-[#BDD5EA] whitespace-nowrap truncate">
                 {selected().subclass}
               </span>
             </div>

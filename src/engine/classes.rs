@@ -104,6 +104,72 @@ impl FuturisticClass {
         )
     }
 
+    pub fn slug(&self) -> &'static str {
+        match self {
+            Self::SystemsEngineer => "systems-engineer",
+            Self::ComputeArchitect => "compute-architect",
+            Self::BackendDeveloper => "backend-developer",
+            Self::DeclarativeMathematician => "declarative-mathematician",
+            Self::LogicInquisitor => "logic-inquisitor",
+            Self::FrontendArtisan => "frontend-artisan",
+            Self::StyleSculptor => "style-sculptor",
+            Self::DataAlchemist => "data-alchemist",
+            Self::Bioinformatician => "bioinformatician",
+            Self::DatabaseAdministrator => "database-administrator",
+            Self::NoSqlSpecialist => "nosql-specialist",
+            Self::ProtocolArbiter => "protocol-arbiter",
+            Self::CodecKeeper => "codec-keeper",
+            Self::DevOpsEngineer => "devops-engineer",
+            Self::IaCArchitect => "iac-architect",
+            Self::MobileDeveloper => "mobile-developer",
+            Self::VirtualArchitect => "virtual-architect",
+            Self::Assets3DDesigner => "3d-designer",
+            Self::AcousticDesigner => "acoustic-designer",
+            Self::FpgaEngineer => "fpga-engineer",
+            Self::PcbLayoutEngineer => "pcb-layout-engineer",
+            Self::RedTeamOperator => "red-team-operator",
+            Self::BlueTeamOperator => "blue-team-operator",
+            Self::QaEngineer => "qa-engineer",
+            Self::CodeSanitarian => "code-sanitarian",
+            Self::Chronicler => "chronicler",
+            Self::DesktopConfigurator => "desktop-configurator",
+        }
+    }
+
+    pub fn from_slug(s: &str) -> Option<Self> {
+        let cleaned = s.trim().trim_end_matches(".svg").to_ascii_lowercase();
+        match cleaned.as_str() {
+            "systems-engineer" => Some(Self::SystemsEngineer),
+            "compute-architect" => Some(Self::ComputeArchitect),
+            "backend-developer" => Some(Self::BackendDeveloper),
+            "declarative-mathematician" => Some(Self::DeclarativeMathematician),
+            "logic-inquisitor" => Some(Self::LogicInquisitor),
+            "frontend-artisan" => Some(Self::FrontendArtisan),
+            "style-sculptor" => Some(Self::StyleSculptor),
+            "data-alchemist" => Some(Self::DataAlchemist),
+            "bioinformatician" => Some(Self::Bioinformatician),
+            "database-administrator" => Some(Self::DatabaseAdministrator),
+            "nosql-specialist" => Some(Self::NoSqlSpecialist),
+            "protocol-arbiter" => Some(Self::ProtocolArbiter),
+            "codec-keeper" => Some(Self::CodecKeeper),
+            "devops-engineer" => Some(Self::DevOpsEngineer),
+            "iac-architect" => Some(Self::IaCArchitect),
+            "mobile-developer" => Some(Self::MobileDeveloper),
+            "virtual-architect" => Some(Self::VirtualArchitect),
+            "3d-designer" => Some(Self::Assets3DDesigner),
+            "acoustic-designer" => Some(Self::AcousticDesigner),
+            "fpga-engineer" => Some(Self::FpgaEngineer),
+            "pcb-layout-engineer" => Some(Self::PcbLayoutEngineer),
+            "red-team-operator" => Some(Self::RedTeamOperator),
+            "blue-team-operator" => Some(Self::BlueTeamOperator),
+            "qa-engineer" => Some(Self::QaEngineer),
+            "code-sanitarian" => Some(Self::CodeSanitarian),
+            "chronicler" => Some(Self::Chronicler),
+            "desktop-configurator" => Some(Self::DesktopConfigurator),
+            _ => None,
+        }
+    }
+
     pub fn from_str(s: &str) -> Option<Self> {
         match s.trim() {
             "Systems Engineer" => Some(Self::SystemsEngineer),

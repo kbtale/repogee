@@ -1,5 +1,6 @@
 import { createSignal, For, Match, Show, Switch } from 'solid-js'
 import { ShieldIcon } from '../BrandIcons'
+import { ClassSprite } from '../ClassSprite'
 
 type ActiveFile = 'score' | 'readme'
 type ScoreTab = 'preview' | 'raw' | 'log'
@@ -40,11 +41,11 @@ const SCORE_ROWS = [
 const RAW_LINES = [
   '# Repogee Leaderboard',
   '',
-  '| Username | Class | Level | XP | Last Active |',
-  '| --- | --- | --- | --- | --- |',
-  '| @maya | Systems Engineer: Rust Vanguard | 14 | 3240 | 2026-12-06T14:22:00Z |',
-  '| @devon | Frontend Artisan: TypeScript Sculptor | 11 | 2080 | 2026-12-06T10:05:00Z |',
-  '| @sara | IaC Architect: Terraform Terraformer | 8 | 1120 | 2026-12-05T18:40:00Z |',
+  '| Character | Username | Class | Level | XP | Last Active |',
+  '| :---: | --- | --- | :---: | :---: | --- |',
+  '| <img src="https://repogee.com/api/sprite/systems-engineer.svg" width="28" height="28" alt="Systems Engineer" /> | @maya | Systems Engineer: Rust Vanguard | 14 | 3240 | 2026-12-06T14:22:00Z |',
+  '| <img src="https://repogee.com/api/sprite/frontend-artisan.svg" width="28" height="28" alt="Frontend Artisan" /> | @devon | Frontend Artisan: TypeScript Sculptor | 11 | 2080 | 2026-12-06T10:05:00Z |',
+  '| <img src="https://repogee.com/api/sprite/iac-architect.svg" width="28" height="28" alt="IaC Architect" /> | @sara | IaC Architect: Terraform Terraformer | 8 | 1120 | 2026-12-05T18:40:00Z |',
 ]
 
 const GIT_LOG_ROWS = [
@@ -229,7 +230,7 @@ export function GitArchitectureDiagram() {
                     {(row) => (
                       <div class="inline-flex items-stretch rounded-lg overflow-hidden border border-[#2A3644] font-mono-code text-[11px]">
                         <span class="px-2.5 py-1.5 bg-[#0E1322] text-[#F7F7FF] font-semibold flex items-center gap-1.5">
-                          <ShieldIcon class="w-3.5 h-3.5 shrink-0" />
+                          <ClassSprite className={row.role} size={15} />
                           <span>@{row.username}</span>
                         </span>
                         <span class="px-2.5 py-1.5 bg-[#FE5F55] text-[#070A13] font-extrabold">
@@ -284,6 +285,7 @@ export function GitArchitectureDiagram() {
                           >
                             {row.rank}
                           </span>
+                          <ClassSprite className={row.role} size={22} framed />
                           <div class="min-w-0">
                             <div class="font-mono-code text-xs sm:text-sm font-bold text-[var(--theme-invert-primary)] truncate">
                               @{row.username}

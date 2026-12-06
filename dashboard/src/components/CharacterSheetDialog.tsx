@@ -20,6 +20,7 @@ import {
   getStreakStatus,
 } from '../utils/rpg'
 import { CheckIcon, CloseIcon, CopyIcon, GitHubIcon, ShieldIcon } from './BrandIcons'
+import { ClassSprite } from './ClassSprite'
 import { ContributorAvatar } from './ContributorAvatar'
 import { LevelBadge } from './LevelBadge'
 import { XPProgressBar } from './XPProgressBar'
@@ -145,10 +146,13 @@ export function CharacterSheetDialog(props: CharacterSheetDialogProps) {
                           Rank #{props.rankIndex + 1}
                         </span>
                       </div>
-                      <DialogDescription class="font-mono-code text-xs text-theme-secondary m-0 mt-1">
-                        {member().class}:{' '}
-                        <span class="text-theme-primary font-semibold">{member().subclass}</span>
-                      </DialogDescription>
+                      <div class="flex items-center gap-2 mt-1.5">
+                        <ClassSprite className={member().class} size={22} framed animated />
+                        <DialogDescription class="font-mono-code text-xs text-theme-secondary m-0 truncate">
+                          {member().class}:{' '}
+                          <span class="text-theme-primary font-semibold">{member().subclass}</span>
+                        </DialogDescription>
+                      </div>
                     </div>
                   </div>
 

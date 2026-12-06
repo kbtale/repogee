@@ -5,6 +5,7 @@ mod engine;
 mod github;
 mod public_api;
 mod security;
+mod sprite;
 mod types;
 
 use axum::{
@@ -708,6 +709,7 @@ async fn main() {
             "/api/card/{owner}/{repo}/{username}",
             get(badges_api::repo_card_handler),
         )
+        .route("/api/sprite/{slug}", get(badges_api::class_sprite_handler))
         .layer(cors)
         .with_state(state);
 

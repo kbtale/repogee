@@ -24,6 +24,21 @@ fn sanitize_table_cell(value: &str) -> String {
         .to_string()
 }
 
+fn sprite_base_url() -> String {
+    std::env::var("PUBLIC_URL")
+        .ok()
+        .map(|v| v.trim().trim_end_matches('/').to_string())
+        .filter(|v| v.starts_with("http://") || v.starts_with("https://"))
+        .unwrap_or_else(|| "https://repogee.com".to_string())
+}
+
+fn is_character_cell(cell: &str) -> bool {
+    let trimmed = cell.trim();
+    trimmed.eq_ignore_ascii_case("character")
+        || trimmed.starts_with("<img")
+        || trimmed.starts_with("![")
+}
+
 pub fn parse_score_file(content: &str) -> Vec<UserStats> {
     let mut stats = Vec::new();
 
@@ -35,14 +50,18 @@ pub fn parse_score_file(content: &str) -> Vec<UserStats> {
                 continue;
             }
 
-            let username_raw = parts[1];
-            let class_raw = parts[2];
-            let level_raw = parts[3];
-            let xp_raw = parts[4];
-            let last_active_raw = parts.get(5).copied().unwrap_or("N/A");
+            let has_character_col = parts.len() >= 7 && is_character_cell(parts[1]);
+            let offset = if has_character_col { 1 } else { 0 };
+
+            let username_raw = parts[1 + offset];
+            let class_raw = parts[2 + offset];
+            let level_raw = parts[3 + offset];
+            let xp_raw = parts[4 + offset];
+            let last_active_raw = parts.get(5 + offset).copied().unwrap_or("N/A");
 
             if username_raw.eq_ignore_ascii_case("username")
                 || is_markdown_separator_cell(username_raw)
+                || is_markdown_separator_cell(parts[1])
                 || username_raw.is_empty()
             {
                 continue;
@@ -97,14 +116,15 @@ pub fn parse_score_file(content: &str) -> Vec<UserStats> {
 
 pub fn generate_score_file(stats: &[UserStats]) -> String {
     let mut md = String::new();
+    let base_url = sprite_base_url();
 
     md.push_str("# 🏆 Repogee Leaderboard\n\n");
     md.push_str(
         "Gamifying repository activity using Rust, serverless architecture, and GitHub webhooks.\n\n",
     );
 
-    md.push_str("| Username | Class | Level | XP | Last Active |\n");
-    md.push_str("| --- | --- | --- | --- | --- |\n");
+    md.push_str("| Character | Username | Class | Level | XP | Last Active |\n");
+    md.push_str("| :---: | --- | --- | :---: | :---: | --- |\n");
 
     for user in stats {
         let last_active_str = match user.last_active {
@@ -114,9 +134,16 @@ pub fn generate_score_file(stats: &[UserStats]) -> String {
 
         let safe_username = sanitize_table_cell(&user.username);
         let safe_subclass = sanitize_table_cell(&user.subclass);
+        let sprite_img = format!(
+            r#"<img src="{}/api/sprite/{}.svg" width="28" height="28" alt="{}" />"#,
+            base_url,
+            user.class.slug(),
+            user.class.as_str()
+        );
 
         md.push_str(&format!(
-            "| @{} | {}: {} | {} | {} | {} |\n",
+            "| {} | @{} | {}: {} | {} | {} | {} |\n",
+            sprite_img,
             safe_username,
             user.class.as_str(),
             safe_subclass,
@@ -144,7 +171,44 @@ mod tests {
         fn generates_default_empty_leaderboard() {
             let default_md = get_default_score_file();
             assert!(default_md.contains("# 🏆 Repogee Leaderboard"));
-            assert!(default_md.contains("| Username | Class | Level | XP | Last Active |"));
+            assert!(
+                default_md.contains("| Character | Username | Class | Level | XP | Last Active |")
+            );
+        }
+
+        #[test]
+        fn roundtrips_character_sprite_score_file() {
+            let original = vec![
+                UserStats {
+                    username: "maya".to_string(),
+                    class: FuturisticClass::SystemsEngineer,
+                    subclass: "Rust Vanguard".to_string(),
+                    level: 14,
+                    xp: 3240,
+                    last_active: None,
+                },
+                UserStats {
+                    username: "devon".to_string(),
+                    class: FuturisticClass::FrontendArtisan,
+                    subclass: "TypeScript Sculptor".to_string(),
+                    level: 11,
+                    xp: 2080,
+                    last_active: None,
+                },
+            ];
+            let md = generate_score_file(&original);
+            assert!(md.contains("/api/sprite/systems-engineer.svg"));
+            assert!(md.contains("/api/sprite/frontend-artisan.svg"));
+
+            let parsed = parse_score_file(&md);
+            assert_eq!(parsed.len(), 2);
+            assert_eq!(parsed[0].username, "maya");
+            assert_eq!(parsed[0].class, FuturisticClass::SystemsEngineer);
+            assert_eq!(parsed[0].subclass, "Rust Vanguard");
+            assert_eq!(parsed[0].level, 14);
+            assert_eq!(parsed[0].xp, 3240);
+            assert_eq!(parsed[1].username, "devon");
+            assert_eq!(parsed[1].class, FuturisticClass::FrontendArtisan);
         }
 
         #[test]
