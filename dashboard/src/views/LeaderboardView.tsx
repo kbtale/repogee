@@ -1,4 +1,4 @@
-import { createEffect, createSignal, Match, Show, Switch } from 'solid-js'
+import { createEffect, createMemo, createSignal, For, Match, Show, Switch } from 'solid-js'
 import { Tabs, TabsList, TabsPanel, TabsTab } from '@ui-sdk/solid/tabs'
 import type {
   ActivityEvent,
@@ -9,6 +9,8 @@ import type {
 } from '../types'
 import {
   extractScorePathFromConfig,
+  formatXPNumber,
+  getRepoGuildStats,
   parseScoreMarkdown,
   rankContributors,
   validateRepoSlug,
@@ -25,6 +27,7 @@ import {
   TrophyIcon,
 } from '../components/BrandIcons'
 import { CharacterSheetDialog } from '../components/CharacterSheetDialog'
+import { ContributorAvatar } from '../components/ContributorAvatar'
 import { NotificationsPopover } from '../components/NotificationsPopover'
 import { BrandMark, ThemeToggle } from '../components/UI'
 import { GitHubConnectButton } from '../components/landing/GitHubConnectButton'
@@ -32,6 +35,7 @@ import { ActivityFeed } from '../components/leaderboard/ActivityFeed'
 import { AnalyticsPanel } from '../components/leaderboard/AnalyticsPanel'
 import { GuildSidebar } from '../components/leaderboard/GuildSidebar'
 import { RankingsList } from '../components/leaderboard/RankingsList'
+import { ScoreSourceDrawer } from '../components/leaderboard/ScoreSourceDrawer'
 import { SettingsPanel } from '../components/leaderboard/SettingsPanel'
 
 type RepoLoadState = 'loading' | 'ready' | 'untracked' | 'not_found' | 'rate_limited'
@@ -86,6 +90,20 @@ function mapGitHubCommits(commits: Array<Record<string, unknown>>): ActivityEven
   })
 }
 
+function formatCanonicalScoreMarkdown(contributors: Contributor[]): string {
+  const header = [
+    '# Repogee RPG Leaderboard',
+    '',
+    '| Rank | Contributor | Class | Level | XP | Last Active |',
+    '| :--- | :--- | :--- | :---: | :---: | :--- |',
+  ]
+  const rows = contributors.map(
+    (c, idx) =>
+      `| #${idx + 1} | @${c.username} | ${c.class}: ${c.subclass} | ${c.level} | ${c.xp} | ${c.last_active || '-'} |`,
+  )
+  return [...header, ...rows].join('\n')
+}
+
 export default function LeaderboardView(props: LeaderboardViewProps) {
   const [activeTab, setActiveTab] = createSignal('leaderboard')
   const [contributors, setContributors] = createSignal<Contributor[]>([])
@@ -104,6 +122,8 @@ export default function LeaderboardView(props: LeaderboardViewProps) {
   const [syncing, setSyncing] = createSignal(false)
   const [copiedLink, setCopiedLink] = createSignal(false)
   const [reloadTick, setReloadTick] = createSignal(0)
+  const [rawScoreMarkdown, setRawScoreMarkdown] = createSignal('')
+  const [sourceOpen, setSourceOpen] = createSignal(false)
   const [selectedMember, setSelectedMember] = createSignal<{
     contributor: Contributor
     rankIndex: number
@@ -124,6 +144,7 @@ export default function LeaderboardView(props: LeaderboardViewProps) {
     const loadData = async () => {
       const [owner, repo] = repoSlug.split('/')
       let loadedStats: Contributor[] = []
+      let loadedMarkdown = ''
       let scoreFound = false
       let nextState: RepoLoadState = 'ready'
       const meta: RepoMeta = {
@@ -194,7 +215,8 @@ export default function LeaderboardView(props: LeaderboardViewProps) {
             `https://raw.githubusercontent.com/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/${branchRef}/${meta.scorePath}`,
           )
           if (rawRes.ok) {
-            loadedStats = parseScoreMarkdown(await rawRes.text())
+            loadedMarkdown = await rawRes.text()
+            loadedStats = parseScoreMarkdown(loadedMarkdown)
             scoreFound = true
           } else if (rawRes.status === 404) {
             nextState = 'untracked'
@@ -248,9 +270,28 @@ export default function LeaderboardView(props: LeaderboardViewProps) {
         }
       }
 
+      if (!loadedMarkdown && scoreFound && owner && repo) {
+        try {
+          const branchRef = encodeURIComponent(meta.defaultBranch || 'HEAD')
+          const rawRes = await fetch(
+            `https://raw.githubusercontent.com/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/${branchRef}/${meta.scorePath}`,
+          )
+          if (rawRes.ok) {
+            loadedMarkdown = await rawRes.text()
+          }
+        } catch {
+          loadedMarkdown = ''
+        }
+      }
+
+      if (!loadedMarkdown && loadedStats.length > 0) {
+        loadedMarkdown = formatCanonicalScoreMarkdown(loadedStats)
+      }
+
       if (!cancelled) {
         setRepoMeta(meta)
         setContributors(loadedStats)
+        setRawScoreMarkdown(loadedMarkdown)
         setEvents(loadedEvents)
         setRepoState(scoreFound ? 'ready' : nextState)
       }
@@ -333,6 +374,18 @@ export default function LeaderboardView(props: LeaderboardViewProps) {
 
   const repoOwner = () => props.selectedRepo.split('/')[0] || ''
   const repoName = () => props.selectedRepo.split('/')[1] || props.selectedRepo
+
+  const guildSummary = createMemo(() => {
+    const list = contributors()
+    const totalXp = list.reduce((sum, item) => sum + item.xp, 0)
+    const stats = getRepoGuildStats(totalXp)
+    return {
+      totalXp,
+      guildLevel: stats.level,
+      guildTier: stats.tier,
+      podium: list.slice(0, 3),
+    }
+  })
 
   return (
     <Tabs
@@ -642,21 +695,111 @@ export default function LeaderboardView(props: LeaderboardViewProps) {
             </Show>
 
             <TabsPanel value="leaderboard">
-              <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
-                <div class="lg:col-span-2 flex flex-col gap-6">
-                  <Show when={repoState() === 'ready'}>
-                    <RankingsList
-                      contributors={filteredContributors()}
-                      searchQuery={searchQuery()}
-                      onSearchChange={setSearchQuery}
-                      onSelectContributor={(contributor, rankIndex) =>
-                        setSelectedMember({ contributor, rankIndex })
-                      }
+              <div class="flex flex-col gap-6">
+                <Show when={repoState() === 'ready' && contributors().length > 0}>
+                  <div class="relative overflow-hidden rounded-3xl border border-theme-border bg-theme-card p-6 sm:p-8 flex flex-col gap-6">
+                    <div
+                      aria-hidden="true"
+                      class="pointer-events-none absolute -top-24 left-1/2 -translate-x-1/2 w-[480px] h-56 rounded-full opacity-55 blur-3xl"
+                      style={{
+                        background:
+                          'radial-gradient(circle, var(--theme-accent-soft) 0%, transparent 72%)',
+                      }}
                     />
-                  </Show>
-                  <ActivityFeed events={events()} />
+
+                    <div class="relative z-10 flex flex-col md:flex-row md:items-end justify-between gap-6">
+                      <div class="flex flex-col gap-2">
+                        <div class="flex flex-wrap items-center gap-2 font-mono-code text-[11px] text-theme-glaucous">
+                          <span class="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-lg bg-[var(--theme-accent-soft)] border border-[var(--theme-accent-border)] text-theme-accent font-bold">
+                            <span class="w-1.5 h-1.5 rounded-full bg-theme-accent" />
+                            GUILD LVL {guildSummary().guildLevel} · {guildSummary().guildTier}
+                          </span>
+                          <span>{contributors().length} ranked contributors</span>
+                          <Show when={repoMeta().language}>
+                            <span>· {repoMeta().language}</span>
+                          </Show>
+                        </div>
+
+                        <div class="flex items-baseline gap-3 flex-wrap">
+                          <span class="font-montserrat text-4xl sm:text-5xl font-extrabold tracking-tight leading-none text-theme-primary">
+                            {formatXPNumber(guildSummary().totalXp)}
+                          </span>
+                          <span class="font-mono-code text-sm sm:text-base font-bold uppercase tracking-wider text-theme-accent">
+                            Total Guild XP
+                          </span>
+                        </div>
+                      </div>
+
+                      <div class="flex flex-wrap items-center gap-2.5 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => setSourceOpen(true)}
+                          class="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl border border-theme-border bg-theme-bg hover:border-theme-accent hover:text-theme-accent font-mono-code text-xs font-bold text-theme-primary transition-colors cursor-pointer"
+                        >
+                          <span>▸ Inspect {repoMeta().scorePath}</span>
+                        </button>
+                      </div>
+                    </div>
+
+                    <div class="relative z-10 grid grid-cols-1 sm:grid-cols-3 gap-3 pt-5 border-t border-theme-border/70">
+                      <For each={guildSummary().podium}>
+                        {(leader, idx) => (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setSelectedMember({ contributor: leader, rankIndex: idx() })
+                            }
+                            class="group text-left p-3.5 rounded-2xl border border-theme-borderSub bg-theme-bg/90 hover:border-theme-accent transition-colors flex items-center justify-between gap-3 cursor-pointer"
+                          >
+                            <div class="flex items-center gap-3 min-w-0">
+                              <span
+                                class={`w-6 h-6 rounded-md font-mono-code text-[11px] font-extrabold flex items-center justify-center shrink-0 ${
+                                  idx() === 0
+                                    ? 'bg-theme-accent text-[var(--theme-accent-ink)]'
+                                    : 'bg-theme-card border border-theme-border text-theme-secondary'
+                                }`}
+                              >
+                                #{idx() + 1}
+                              </span>
+                              <ContributorAvatar username={leader.username} sizeClass="w-8 h-8" />
+                              <div class="min-w-0">
+                                <div class="font-montserrat font-bold text-xs text-theme-primary group-hover:text-theme-accent transition-colors truncate">
+                                  @{leader.username}
+                                </div>
+                                <div class="font-mono-code text-[10px] text-theme-secondary truncate">
+                                  {leader.subclass}
+                                </div>
+                              </div>
+                            </div>
+                            <span class="font-mono-code text-xs font-bold text-theme-accent shrink-0">
+                              {formatXPNumber(leader.xp)}
+                            </span>
+                          </button>
+                        )}
+                      </For>
+                    </div>
+                  </div>
+                </Show>
+
+                <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
+                  <div class="lg:col-span-2 flex flex-col gap-6">
+                    <Show when={repoState() === 'ready'}>
+                      <RankingsList
+                        contributors={filteredContributors()}
+                        events={events()}
+                        scorePath={repoMeta().scorePath}
+                        searchQuery={searchQuery()}
+                        onSearchChange={setSearchQuery}
+                        onSelectContributor={(contributor, rankIndex) =>
+                          setSelectedMember({ contributor, rankIndex })
+                        }
+                        onInspectSource={() => setSourceOpen(true)}
+                      />
+                    </Show>
+                    <ActivityFeed events={events()} />
+                  </div>
+                  <GuildSidebar contributors={contributors()} events={events()} />
                 </div>
-                <GuildSidebar contributors={contributors()} events={events()} />
               </div>
             </TabsPanel>
 
@@ -728,6 +871,16 @@ export default function LeaderboardView(props: LeaderboardViewProps) {
           </button>
         </div>
       </div>
+
+      <ScoreSourceDrawer
+        open={sourceOpen()}
+        repoFullName={props.selectedRepo}
+        defaultBranch={repoMeta().defaultBranch}
+        scorePath={repoMeta().scorePath}
+        markdown={rawScoreMarkdown()}
+        onClose={() => setSourceOpen(false)}
+        onNotify={props.onNotify}
+      />
 
       <CharacterSheetDialog
         contributor={selectedMember()?.contributor ?? null}
