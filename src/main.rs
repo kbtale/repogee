@@ -1,4 +1,5 @@
 mod badge;
+mod badges_api;
 mod config;
 mod engine;
 mod github;
@@ -572,6 +573,14 @@ async fn main() {
         .route("/api/onboard", post(onboard_handler))
         .route("/api/offboard", post(offboard_handler))
         .route("/api/badge/{username}", get(badge_handler))
+        .route(
+            "/api/badge/{owner}/{repo}/{username}",
+            get(badges_api::repo_badge_handler),
+        )
+        .route(
+            "/api/card/{owner}/{repo}/{username}",
+            get(badges_api::repo_card_handler),
+        )
         .layer(cors)
         .with_state(state);
 
