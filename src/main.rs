@@ -3,6 +3,7 @@ mod badges_api;
 mod config;
 mod engine;
 mod github;
+mod public_api;
 mod security;
 mod types;
 
@@ -54,7 +55,7 @@ impl AppState {
     }
 }
 
-fn extract_caller_token(state: &AppState, headers: &HeaderMap) -> Option<String> {
+pub(crate) fn extract_caller_token(state: &AppState, headers: &HeaderMap) -> Option<String> {
     if let Some(session_id) = extract_cookie_value(headers, SESSION_COOKIE_NAME)
         && let Some(token) = state.sessions.get_token(&session_id)
     {
@@ -569,6 +570,18 @@ async fn main() {
         .route("/api/me", get(me_handler))
         .route("/api/logout", post(logout_handler))
         .route("/api/leaderboard", get(leaderboard_handler))
+        .route(
+            "/api/activity",
+            get(public_api::authenticated_activity_handler),
+        )
+        .route(
+            "/api/public/leaderboard/{owner}/{repo}",
+            get(public_api::public_leaderboard_handler),
+        )
+        .route(
+            "/api/public/activity/{owner}/{repo}",
+            get(public_api::public_activity_handler),
+        )
         .route("/api/repos", get(repos_handler))
         .route("/api/onboard", post(onboard_handler))
         .route("/api/offboard", post(offboard_handler))
@@ -817,9 +830,35 @@ async fn leaderboard_handler(
                     "Internal authentication error".to_string(),
                 )
             })?;
-        match github::state::fetch_score_file(&octo, owner, repo).await {
-            Ok((content, _)) => content,
-            Err(_) => github::parser::get_default_score_file(),
+        let cfg = config::fetch_repo_config(&octo, owner, repo).await;
+        match github::state::fetch_score_file_at(&octo, owner, repo, &cfg.score_path).await {
+            Ok((content, Some(_))) => content,
+            _ => {
+                let caller_can_read = octo.repos(owner, repo).get().await.is_ok();
+                if caller_can_read
+                    && let Ok(installation) = state
+                        .app_client
+                        .apps()
+                        .get_repository_installation(owner, repo)
+                        .await
+                    && let Ok(inst_client) = state.app_client.installation(installation.id)
+                {
+                    let inst_cfg = config::fetch_repo_config(&inst_client, owner, repo).await;
+                    match github::state::fetch_score_file_at(
+                        &inst_client,
+                        owner,
+                        repo,
+                        &inst_cfg.score_path,
+                    )
+                    .await
+                    {
+                        Ok((content, _)) => content,
+                        Err(_) => github::parser::get_default_score_file(),
+                    }
+                } else {
+                    github::parser::get_default_score_file()
+                }
+            }
         }
     } else {
         let score_path =
@@ -870,11 +909,7 @@ async fn repos_handler(
             )
         })?;
 
-    let page = octo
-        .current()
-        .list_repos_for_authenticated_user()
-        .type_("owner")
-        .send()
+    let repos = public_api::fetch_accessible_repos(&state, &octo)
         .await
         .map_err(|e| {
             error!("Failed to fetch user repos: {}", e);
@@ -883,93 +918,6 @@ async fn repos_handler(
                 "Failed to fetch repositories".to_string(),
             )
         })?;
-
-    let mut installed_repos = std::collections::HashSet::new();
-
-    #[derive(serde::Deserialize)]
-    struct UserInstallationsResponse {
-        installations: Vec<serde_json::Value>,
-    }
-
-    #[derive(serde::Deserialize)]
-    struct InstallationReposResponse {
-        repositories: Vec<serde_json::Value>,
-    }
-
-    if let Ok(inst_res) = octo
-        .get::<UserInstallationsResponse, _, _>("/user/installations", None::<&()>)
-        .await
-    {
-        for inst in inst_res.installations {
-            if let Some(inst_id) = inst.get("id").and_then(|id| id.as_u64()) {
-                let url = format!("/user/installations/{}/repositories", inst_id);
-                if let Ok(repos_res) = octo
-                    .get::<InstallationReposResponse, _, _>(&url, None::<&()>)
-                    .await
-                {
-                    for r in repos_res.repositories {
-                        if let Some(r_id) = r.get("id").and_then(|id| id.as_u64()) {
-                            installed_repos.insert(r_id);
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    let mut join_set = tokio::task::JoinSet::new();
-    for repo in page {
-        if repo.archived.unwrap_or(false) {
-            continue;
-        }
-        let repo_id = repo.id.into_inner();
-        let installed = installed_repos.contains(&repo_id);
-        let octo = octo.clone();
-        join_set.spawn(async move {
-            let full_name = repo.full_name.clone().unwrap_or_default();
-            let mut onboarded = false;
-            let mut contributors_count = None;
-            if let Some((owner, r_name)) = validate_repo_slug(&full_name) {
-                let res = octo
-                    .repos(owner, r_name)
-                    .get_content()
-                    .path("SCORE.md")
-                    .send()
-                    .await;
-                if let Ok(content_items) = res
-                    && let Some(file_content) = content_items.items.first()
-                    && let Some(decoded) = file_content.decoded_content()
-                {
-                    onboarded = true;
-                    let stats = github::parser::parse_score_file(&decoded);
-                    contributors_count = Some(stats.len() as u32);
-                }
-                if !onboarded
-                    && let Ok(contrib_page) =
-                        octo.repos(owner, r_name).list_contributors().send().await
-                {
-                    contributors_count = Some(contrib_page.items.len() as u32);
-                }
-            }
-            GithubRepoInfo {
-                id: repo_id,
-                name: repo.name,
-                full_name,
-                description: repo.description,
-                private: repo.r#private.unwrap_or(false),
-                onboarded,
-                installed,
-                contributors_count,
-            }
-        });
-    }
-
-    let mut repos = Vec::new();
-    while let Some(res) = join_set.join_next().await {
-        if let Ok(repo_info) = res {
-            repos.push(repo_info);
-        }
-    }
 
     Ok((StatusCode::OK, axum::Json(repos)))
 }
