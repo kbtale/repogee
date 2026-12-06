@@ -86,7 +86,7 @@ export default function LandingView(props: LandingViewProps) {
 
           <div class="relative z-10 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-14 sm:py-20 lg:py-24">
             <div class="grid grid-cols-1 lg:grid-cols-12 gap-10 lg:gap-12 items-center">
-              <div class="lg:col-span-6 space-y-7">
+              <div class="lg:col-span-6 flex flex-col gap-7">
                 <h1 class="landing-enter font-montserrat text-5xl sm:text-6xl lg:text-[74px] font-extrabold tracking-tight leading-[0.98] m-0 text-theme-primary">
                   SHIP CODE.
                   <span class="block text-theme-accent mt-1">LEVEL UP.</span>
@@ -166,7 +166,7 @@ export default function LandingView(props: LandingViewProps) {
         <LaunchpadSection onLogin={props.onLogin} onNotify={props.onNotify} />
 
         <section class="landing-invert-band w-full py-20 sm:py-28 border-t border-[var(--theme-invert-border)]">
-          <div class="max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 space-y-12">
+          <div class="max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 flex flex-col gap-12">
             <div class="flex flex-col lg:flex-row lg:items-end justify-between gap-8">
               <h2 class="font-montserrat text-4xl sm:text-6xl lg:text-7xl font-extrabold tracking-tight leading-[0.98] m-0 text-[var(--theme-invert-primary)]">
                 NO DATABASE.

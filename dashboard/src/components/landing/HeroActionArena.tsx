@@ -166,7 +166,7 @@ export function HeroActionArena(props: HeroActionArenaProps) {
         </div>
       </div>
 
-      <div class="mt-4 space-y-2">
+      <div class="mt-4 flex flex-col gap-2">
         <div class="h-3 w-full rounded-full bg-theme-bg border border-theme-borderSub overflow-hidden p-0.5">
           <div
             class="h-full rounded-full bg-theme-accent transition-[width] duration-300"
@@ -254,7 +254,7 @@ export function HeroActionArena(props: HeroActionArenaProps) {
           <span>SCORE.md</span>
           <span class="text-[#FE5F55]">{feed()[0]?.action}</span>
         </div>
-        <div class="p-3 space-y-1 overflow-x-auto">
+        <div class="p-3 flex flex-col gap-1 overflow-x-auto">
           <div class="text-[#FE5F55]/75 whitespace-nowrap">
             - | @you | {weapon().subclass} | {prevProgress().level} | {prevXp()} |
           </div>
