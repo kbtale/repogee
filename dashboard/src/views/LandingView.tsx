@@ -7,6 +7,7 @@ import { HeroGitCanvas } from '../components/landing/HeroGitCanvas'
 import { HeroActionArena } from '../components/landing/HeroActionArena'
 import { ClassMarqueeStage } from '../components/landing/ClassMarqueeStage'
 import { LaunchpadSection } from '../components/landing/LaunchpadSection'
+import { GitArchitectureDiagram } from '../components/landing/GitArchitectureDiagram'
 import { GitHubConnectButton } from '../components/landing/GitHubConnectButton'
 
 interface LandingViewProps {
@@ -191,61 +192,7 @@ export default function LandingView(props: LandingViewProps) {
               </div>
             </div>
 
-            <div class="grid grid-cols-1 md:grid-cols-3 gap-4 pt-8 border-t border-[var(--theme-invert-border)]">
-              <div class="rounded-2xl border border-[var(--theme-invert-border)] bg-[var(--theme-invert-surface)] p-5 flex items-start gap-3.5">
-                <span class="w-9 h-9 rounded-xl bg-[var(--theme-accent-soft)] border border-[var(--theme-accent-border)] text-theme-accent flex items-center justify-center shrink-0">
-                  <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                    <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
-                    <path d="M14 2v6h6" />
-                    <path d="M8 13h8" />
-                    <path d="M8 17h5" />
-                  </svg>
-                </span>
-                <div>
-                  <div class="font-montserrat font-bold text-sm text-[var(--theme-invert-primary)]">
-                    SCORE.md at repo root
-                  </div>
-                  <p class="font-hind text-xs leading-relaxed mt-1 mb-0 text-[var(--theme-invert-secondary)]">
-                    Every contributor rank and XP balance is versioned directly in Git. Fork-friendly and zero lock-in.
-                  </p>
-                </div>
-              </div>
-
-              <div class="rounded-2xl border border-[var(--theme-invert-border)] bg-[var(--theme-invert-surface)] p-5 flex items-start gap-3.5">
-                <span class="w-9 h-9 rounded-xl bg-[var(--theme-accent-soft)] border border-[var(--theme-accent-border)] text-theme-accent flex items-center justify-center shrink-0">
-                  <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                    <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10" />
-                    <path d="m9 12 2 2 4-4" />
-                  </svg>
-                </span>
-                <div>
-                  <div class="font-montserrat font-bold text-sm text-[var(--theme-invert-primary)]">
-                    Automatic bot filtering
-                  </div>
-                  <p class="font-hind text-xs leading-relaxed mt-1 mb-0 text-[var(--theme-invert-secondary)]">
-                    Dependabot, Renovate, and CI commits are filtered out automatically with built-in loop protection.
-                  </p>
-                </div>
-              </div>
-
-              <div class="rounded-2xl border border-[var(--theme-invert-border)] bg-[var(--theme-invert-surface)] p-5 flex items-start gap-3.5">
-                <span class="w-9 h-9 rounded-xl bg-[var(--theme-accent-soft)] border border-[var(--theme-accent-border)] text-theme-accent flex items-center justify-center shrink-0">
-                  <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                    <path d="m18 16 4-4-4-4" />
-                    <path d="m6 8-4 4 4 4" />
-                    <path d="m14.5 4-5 16" />
-                  </svg>
-                </span>
-                <div>
-                  <div class="font-montserrat font-bold text-sm text-[var(--theme-invert-primary)]">
-                    Open source (GNU GPL v3)
-                  </div>
-                  <p class="font-hind text-xs leading-relaxed mt-1 mb-0 text-[var(--theme-invert-secondary)]">
-                    Auditable Rust engine and SolidJS dashboard. Inspect every scoring rule straight in the repo.
-                  </p>
-                </div>
-              </div>
-            </div>
+            <GitArchitectureDiagram />
           </div>
         </section>
       </main>
